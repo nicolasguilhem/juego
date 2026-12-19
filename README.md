@@ -64,7 +64,7 @@ test/               tests (node:test)
 
 ## État du projet
 
-Version 0.1.0 : toutes les phases sont implémentées et couvertes par des tests automatisés (53 tests), avec des sandbox et des LLM simulés. Le premier essai sur une vraie installation reste à faire : voir [les points à valider](docs/limites-et-points-a-valider.md).
+Version 0.1.0 : toutes les phases sont implémentées et couvertes par des tests automatisés (57 tests), avec des sandbox et des LLM simulés. Le premier essai sur une vraie installation reste à faire : voir [les points à valider](docs/limites-et-points-a-valider.md).
 
 ## Licence
 
