@@ -19,7 +19,7 @@ export interface PolicyLog {
  *
  * Choix de sécurité :
  * - mode clone (`--clone`) plutôt que montage du dossier : l'agent ne touche
- *   jamais aux fichiers de l'hôte, l'usine récupère des commits par `git fetch` ;
+ *   jamais aux fichiers de l'hôte, juego récupère des commits par `git fetch` ;
  * - magasin de skills partagé désactivé (`--skills=off`) ;
  * - sandbox jetable : supprimée à la fin de chaque itération.
  */

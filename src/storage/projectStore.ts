@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { type FactoryState, PHASES, initialState } from "../domain/factoryState.ts";
@@ -13,7 +13,7 @@ export function detectHostPlatform(platform: NodeJS.Platform = process.platform)
   if (platform === "darwin") return "macos";
   if (platform === "win32") return "windows";
   if (platform === "linux") return "linux";
-  throw new Error(`Système non pris en charge par l'usine : ${platform}`);
+  throw new Error(`Système non pris en charge par juego : ${platform}`);
 }
 
 const stateSchema = z.object({
@@ -184,6 +184,13 @@ export class ProjectStore {
       .sort();
   }
 
+  /** Supprime définitivement un projet (action réservée au parent). */
+  remove(slug: string): void {
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) throw new Error(`Identifiant de projet invalide : ${slug}`);
+    this.open(slug);
+    rmSync(join(this.projectsDir, slug), { recursive: true, force: true });
+  }
+
   open(slug: string): Project {
     const root = join(this.projectsDir, slug);
     if (!existsSync(join(root, "projet.json"))) throw new Error(`Projet introuvable : ${slug}`);
@@ -226,7 +233,7 @@ export class ProjectStore {
     if (input.designTokensPath) copyFileSync(input.designTokensPath, project.designTokensPath);
     writeFileSync(
       project.ideasForLaterPath,
-      "# Idées pour plus tard\n\nCe que tu as demandé et que l'usine ne sait pas encore fabriquer. On le garde précieusement !\n",
+      "# Idées pour plus tard\n\nCe que tu as demandé et que juego ne sait pas encore fabriquer. On le garde précieusement !\n",
     );
 
     const hostPlatform = input.hostPlatform ?? detectHostPlatform();

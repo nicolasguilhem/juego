@@ -3,41 +3,87 @@ import { existsSync, readFileSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type FactoryConfig, ROLE_TIERS, defaultConfigPath, readRawConfig, saveConfig } from "../config.ts";
 import { STATIONS, stationOf } from "../domain/factoryState.ts";
-import type { Factory } from "../factory.ts";
+import { Factory } from "../factory.ts";
 import { lexiconCheck } from "../guardrails/guardian.ts";
+import { NodeCommandRunner } from "../process/runner.ts";
 import type { ProgressEvent } from "../progress/events.ts";
+import { ParentAuth, ParentAuthError } from "./parentAuth.ts";
 
 const PAGE_PATH = join(dirname(fileURLToPath(import.meta.url)), "page.html");
 const MAX_BODY = 64 * 1024;
 
 /**
- * Interface locale de l'usine. N'écoute que sur 127.0.0.1, refuse les en-têtes
+ * Interface locale de juego. N'écoute que sur 127.0.0.1, refuse les en-têtes
  * Host inattendus (protection contre le DNS rebinding) et exige un jeton
  * propre à chaque lancement pour toute action (protection contre les requêtes
  * forgées depuis une autre page du navigateur).
  */
-export function startServer(factory: Factory, port: number): Promise<{ close: () => Promise<void> }> {
+export interface ServerOptions {
+  /** Code parent ; par défaut `~/.juego/parent.json`. */
+  auth?: ParentAuth;
+  /** Fichier de configuration modifiable depuis l'espace parent. */
+  configPath?: string;
+  /** Construit juego après un changement de configuration. */
+  createFactory?: (config: FactoryConfig) => Factory;
+}
+
+const NOT_CONFIGURED = "Juego n'est pas encore configuré : un adulte doit le faire dans l'onglet Configuration.";
+
+/**
+ * `factory` est null tant que la configuration n'existe pas : seul l'espace
+ * parent est alors utilisable, pour la créer.
+ */
+export function startServer(
+  initialFactory: Factory | null,
+  port: number,
+  options: ServerOptions = {},
+): Promise<{ close: () => Promise<void> }> {
   const token = randomBytes(24).toString("hex");
+  const auth = options.auth ?? new ParentAuth();
+  const configPath = options.configPath ?? defaultConfigPath();
+  const createFactory = options.createFactory ?? ((config: FactoryConfig) => new Factory(config, new NodeCommandRunner()));
+  let factory: Factory | null = null;
+  let detach: (() => void) | undefined;
   const clients = new Set<ServerResponse>();
   const history: ProgressEvent[] = [];
   const running = new Set<string>();
 
-  factory.bus.onProgress((event) => {
-    history.push(event);
-    if (history.length > 500) history.shift();
-    const payload = `data: ${JSON.stringify(event)}\n\n`;
-    for (const client of clients) client.write(payload);
-  });
+  const useFactory = (next: Factory) => {
+    detach?.();
+    factory = next;
+    detach = next.bus.onProgress((event) => {
+      history.push(event);
+      if (history.length > 500) history.shift();
+      const payload = `data: ${JSON.stringify(event)}\n\n`;
+      for (const client of clients) client.write(payload);
+    });
+  };
+  if (initialFactory) useFactory(initialFactory);
+  const need = (): Factory => {
+    if (!factory) throw new HttpError(503, NOT_CONFIGURED);
+    return factory;
+  };
 
   /** Lance une tâche longue en arrière-plan, une seule à la fois par projet. */
   const background = (slug: string, task: () => Promise<unknown>) => {
+    const owner = need();
     running.add(slug);
     task()
       .catch((error: Error) =>
-        factory.bus.emitProgress({ type: "needsAdult", kidMessage: "Quelque chose s'est mal passé. Appelle un adulte !", report: error.message }),
+        owner.bus.emitProgress({ type: "needsAdult", kidMessage: "Quelque chose s'est mal passé. Appelle un adulte !", report: error.message }),
       )
       .finally(() => running.delete(slug));
+  };
+
+  const parentSession = (req: IncomingMessage): string | undefined => {
+    const header = req.headers["x-juego-parent"];
+    return typeof header === "string" ? header : undefined;
+  };
+  const isParent = (req: IncomingMessage) => auth.isValid(parentSession(req));
+  const requireParent = (req: IncomingMessage) => {
+    if (!isParent(req)) throw new HttpError(401, "L'espace parent est verrouillé.");
   };
 
   const server = createServer(async (req, res) => {
@@ -62,17 +108,21 @@ export function startServer(factory: Factory, port: number): Promise<{ close: ()
         req.on("close", () => clients.delete(res));
         return;
       }
+      if (req.method === "GET" && url.pathname === "/api/etat") {
+        return json(res, 200, { configured: factory !== null, parentCodeSet: auth.isSet(), parentUnlocked: isParent(req) });
+      }
       if (req.method === "GET" && url.pathname === "/api/projets") {
+        if (!factory) return json(res, 200, { stations: STATIONS, projects: [], configured: false });
         const projects = factory.store.list().map((slug) => {
-          const meta = factory.store.open(slug).readMeta();
+          const meta = need().store.open(slug).readMeta();
           return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug) };
         });
-        return json(res, 200, { stations: STATIONS, projects });
+        return json(res, 200, { stations: STATIONS, projects, configured: true });
       }
       if (parts[0] === "api" && parts[1] === "projets" && parts[2] && req.method === "GET") {
         const slug = parts[2];
         if (parts[3] === "maquettes") {
-          const path = factory.mockupPath(slug);
+          const path = need().mockupPath(slug);
           if (!existsSync(path)) return send(res, 404, "Pas encore de maquettes");
           res.writeHead(200, {
             "Content-Type": "text/html; charset=utf-8",
@@ -81,68 +131,134 @@ export function startServer(factory: Factory, port: number): Promise<{ close: ()
           });
           return res.end(readFileSync(path));
         }
-        return json(res, 200, { ...factory.readSnapshot(slug), running: running.has(slug) });
+        if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug) });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
-      if (req.headers["x-usine-token"] !== token) return send(res, 403, "Jeton invalide");
+      if (req.headers["x-juego-token"] !== token) return send(res, 403, "Jeton invalide");
       const body = await readJson(req);
+
+      if (parts[0] === "api" && parts[1] === "parent") {
+        const result = await parentRoute(parts.slice(2), req, body);
+        return json(res, result.status ?? 200, result.body);
+      }
 
       if (url.pathname === "/api/projets") {
         const name = String(body.name ?? "").trim().slice(0, 40);
         if (!name) return json(res, 400, { error: "Donne un nom à ton jeu." });
         const verdict = lexiconCheck(name);
         if (verdict && verdict.decision !== "accept") return json(res, 400, { error: verdict.kidMessage ?? "Choisis un autre nom." });
-        const project = await factory.createProject(name);
+        const project = await need().createProject(name);
         return json(res, 201, { slug: project.readMeta().slug });
       }
 
       if (parts[0] !== "api" || parts[1] !== "projets" || !parts[2]) return send(res, 404, "Introuvable");
       const slug = parts[2];
       const action = parts.slice(3).join("/");
-      if (running.has(slug)) return json(res, 409, { error: "L'usine travaille déjà sur ce jeu." });
-      const adultPresent = body.adultPresent === true;
+      if (running.has(slug)) return json(res, 409, { error: "Juego travaille déjà sur ce jeu." });
+      // Seule une session parent ouverte avec le code vaut « un adulte est là ».
+      const adultPresent = body.adultPresent === true && isParent(req);
+      const f = need();
 
       switch (action) {
         case "idee/message":
-          return json(res, 200, await factory.specMessage(slug, String(body.text ?? "")));
+          return json(res, 200, await f.specMessage(slug, String(body.text ?? "")));
         case "idee/terminer":
-          return json(res, 200, await factory.specDraft(slug));
+          return json(res, 200, await f.specDraft(slug));
         case "idee/porte":
-          await factory.specGate(slug, { approved: body.approved === true, reason: str(body.reason), detail: str(body.detail), adultPresent });
+          await f.specGate(slug, { approved: body.approved === true, reason: str(body.reason), detail: str(body.detail), adultPresent });
           return json(res, 200, { ok: true });
         case "style/message":
-          return json(res, 200, await factory.designMessage(slug, String(body.text ?? "")));
+          return json(res, 200, await f.designMessage(slug, String(body.text ?? "")));
         case "style/terminer":
-          return json(res, 200, await factory.designDraft(slug));
+          return json(res, 200, await f.designDraft(slug));
         case "style/porte":
-          await factory.designGate(slug, { approved: body.approved === true, reason: str(body.reason), detail: str(body.detail), adultPresent });
+          await f.designGate(slug, { approved: body.approved === true, reason: str(body.reason), detail: str(body.detail), adultPresent });
           return json(res, 200, { ok: true });
         case "fabriquer":
           background(slug, async () => {
-            const meta = factory.store.open(slug).readMeta();
-            const changesPath = join(factory.store.open(slug).root, "retours", `changements-iteration-${meta.state.iteration}.json`);
+            const meta = f.store.open(slug).readMeta();
+            const changesPath = join(f.store.open(slug).root, "retours", `changements-iteration-${meta.state.iteration}.json`);
             const changes = existsSync(changesPath) ? (JSON.parse(readFileSync(changesPath, "utf8")) as string[]) : [];
-            await factory.fabricate(slug, changes);
+            await f.fabricate(slug, changes);
           });
           return json(res, 202, { started: true });
         case "jouer":
-          background(slug, () => factory.play(slug));
+          background(slug, () => f.play(slug));
           return json(res, 202, { started: true });
         case "retours/sondage":
-          return json(res, 200, await factory.feedbackSubmit(slug, body.survey));
+          return json(res, 200, await f.feedbackSubmit(slug, body.survey));
         case "retours/choix":
-          return json(res, 200, await factory.feedbackChoose(slug, Array.isArray(body.ids) ? body.ids.map(String) : [], adultPresent));
+          return json(res, 200, await f.feedbackChoose(slug, Array.isArray(body.ids) ? body.ids.map(String) : [], adultPresent));
         case "terminer":
-          factory.finish(slug);
+          f.finish(slug);
           return json(res, 200, { ok: true });
         default:
           return send(res, 404, "Introuvable");
       }
     } catch (error) {
+      if (error instanceof HttpError || error instanceof ParentAuthError) return json(res, error.status, { error: error.message });
       json(res, 400, { error: (error as Error).message });
     }
   });
+
+  /** Routes de l'espace parent : jeton de page et session parent exigés (sauf pour ouvrir la session). */
+  async function parentRoute(parts: string[], req: IncomingMessage, body: Record<string, any>): Promise<{ status?: number; body: unknown }> {
+    const action = parts.join("/");
+    switch (action) {
+      case "code": {
+        const session = await auth.setInitial(String(body.code ?? ""));
+        return { status: 201, body: { session } };
+      }
+      case "connexion":
+        return { body: { session: await auth.login(String(body.code ?? "")) } };
+      case "deconnexion":
+        auth.logout(parentSession(req));
+        return { body: { ok: true } };
+    }
+    requireParent(req);
+    switch (action) {
+      case "code/changer":
+        await auth.change(String(body.old ?? ""), String(body.code ?? ""));
+        return { body: { session: await auth.login(String(body.code ?? "")) } };
+      case "config":
+        return { body: { path: configPath, exists: existsSync(configPath), config: readRawConfig(configPath), keys: keyStatus(), roles: ROLE_TIERS } };
+      case "config/enregistrer": {
+        if (running.size > 0) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
+        const config = saveConfig(body.config, configPath);
+        useFactory(createFactory(config));
+        return { body: { ok: true, keys: keyStatus() } };
+      }
+      case "diagnostic":
+        return { body: { checks: await need().doctor() } };
+      case "installer":
+        return { body: { done: await need().installSandboxAccess() } };
+    }
+    if (parts[0] === "projets" && parts[1] && parts[2]) {
+      const slug = parts[1];
+      if (running.has(slug)) throw new HttpError(409, "Juego travaille déjà sur ce jeu.");
+      if (parts[2] === "reprendre") {
+        need().resumeAfterAdult(slug);
+        return { body: { ok: true } };
+      }
+      if (parts[2] === "supprimer") {
+        need().store.remove(slug);
+        return { body: { ok: true } };
+      }
+    }
+    throw new HttpError(404, "Introuvable");
+  }
+
+  /** Pour chaque fournisseur : la variable d'environnement qui porte la clé est-elle présente ? */
+  function keyStatus(): Record<string, boolean> {
+    const raw = readRawConfig(configPath) as { llm?: { providers?: Array<{ id?: string; apiKeyEnv?: string }> } } | null;
+    const status: Record<string, boolean> = {};
+    for (const provider of raw?.llm?.providers ?? []) {
+      if (provider.id && provider.apiKeyEnv) status[provider.id] = Boolean(process.env[provider.apiKeyEnv]);
+    }
+    return status;
+  }
 
   return new Promise((resolve) =>
     server.listen(port, "127.0.0.1", () =>
@@ -156,6 +272,41 @@ export function startServer(factory: Factory, port: number): Promise<{ close: ()
       }),
     ),
   );
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: 401 | 404 | 409 | 503,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Avancement d'un projet : stations, étapes validées, versions, derniers événements et motif de blocage. */
+function progressOf(factory: Factory, slug: string, running: boolean, parent: boolean) {
+  const project = factory.store.open(slug);
+  const meta = project.readMeta();
+  const shown = new Set(["phase", "stepMerged", "build", "gate", "gameLaunched", "gameClosed", "feedbackApplied", "paused", "stepFailed"]);
+  const events = project
+    .readJournal()
+    .filter((entry) => shown.has(entry.kind))
+    .slice(-60)
+    .map(({ at, kind, ...rest }) => ({ at, kind, ...(parent ? rest : { phase: rest.phase, step: rest.step }) }));
+  return {
+    slug,
+    name: meta.name,
+    phase: meta.state.phase,
+    station: stationOf(meta.state.phase),
+    iteration: meta.state.iteration,
+    completedSteps: meta.completedSteps,
+    builds: meta.builds.map((b) => ({ iteration: b.iteration, platform: b.platform, createdAt: b.createdAt, commit: b.commit.slice(0, 8) })),
+    needsAdult: meta.state.phase === "needsAdult",
+    // Le rapport technique n'est montré qu'à une session parent.
+    report: parent && meta.state.phase === "needsAdult" ? (meta.state.lastReason ?? "") : undefined,
+    running,
+    events,
+  };
 }
 
 function str(value: unknown): string | undefined {

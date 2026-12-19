@@ -5,7 +5,7 @@ import { sha256 } from "../storage/projectStore.ts";
 /**
  * Contrôles exécutés sur l'hôte en LISANT le code, sans jamais l'exécuter.
  * Ils traduisent en vérifications mécaniques les contraintes de
- * architecture-technique.md et de la conception de l'usine.
+ * architecture-technique.md et de la conception de juego.
  */
 
 export interface Violation {
@@ -107,12 +107,12 @@ export function checkChangedFiles(
   const violations: Violation[] = [];
   for (const { path } of changed) {
     if (path in lockedFiles) {
-      violations.push({ code: "lockedFileModified", path, detail: "Ce fichier est verrouillé par l'usine." });
+      violations.push({ code: "lockedFileModified", path, detail: "Ce fichier est verrouillé par juego." });
       continue;
     }
     const lockedDir = Object.keys(lockedDirs).find((d) => path === d || path.startsWith(`${d}/`));
     if (lockedDir) {
-      violations.push({ code: "lockedDirModified", path, detail: `Le dossier ${lockedDir} est verrouillé par l'usine.` });
+      violations.push({ code: "lockedDirModified", path, detail: `Le dossier ${lockedDir} est verrouillé par juego.` });
       continue;
     }
     if (!ALLOWED_CHANGE_PREFIXES.some((p) => path.startsWith(p))) {

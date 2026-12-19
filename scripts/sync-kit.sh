@@ -3,5 +3,5 @@
 # contenir exactement les paquets que le gabarit déclare.
 set -eu
 cd "$(dirname "$0")/.."
-cp template/flutter/pubspec.yaml kit/usine-flutter/pubspec.yaml
-echo "kit/usine-flutter/pubspec.yaml synchronisé."
+cp template/flutter/pubspec.yaml kit/juego-flutter/pubspec.yaml
+echo "kit/juego-flutter/pubspec.yaml synchronisé."

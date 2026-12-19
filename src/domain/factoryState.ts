@@ -1,7 +1,7 @@
 /**
- * Machine à états de l'usine.
+ * Machine à états de juego.
  *
- * Seuls deux types d'acteurs font avancer l'usine : l'enfant (aux portes de
+ * Seuls deux types d'acteurs font avancer juego : l'enfant (aux portes de
  * validation) et les contrôles déterministes. Aucun LLM ne déclenche
  * directement une transition : il produit des artefacts, l'orchestrateur décide.
  */

@@ -27,11 +27,11 @@ export interface CodingAgent {
 
 /** Nom de la variable factice de clé, remplacée par le proxy de l'hôte. */
 export function sandboxKeyEnv(provider: ProviderConfig): string {
-  return `USINE_LLM_KEY_${provider.id.toUpperCase().replace(/-/g, "_")}`;
+  return `JUEGO_LLM_KEY_${provider.id.toUpperCase().replace(/-/g, "_")}`;
 }
 
 /**
- * Configuration OpenCode générée par l'usine et écrite dans le répertoire
+ * Configuration OpenCode générée par juego et écrite dans le répertoire
  * utilisateur de la sandbox (jamais dans le dépôt du jeu). Aucun outil web,
  * aucun serveur MCP, aucun partage de session.
  */
@@ -105,7 +105,7 @@ export class OpencodeAgent implements CodingAgent {
     await this.sbx.writeHomeFile(sandbox, ".config/opencode/opencode.json", JSON.stringify(buildOpencodeConfig(this.config), null, 2));
     await this.sbx.writeHomeFile(sandbox, ".config/opencode/AGENTS.md", files.agentsMd);
     for (const [name, content] of Object.entries(files.inputs)) {
-      await this.sbx.writeHomeFile(sandbox, `usine/entrants/${name}`, content);
+      await this.sbx.writeHomeFile(sandbox, `juego/entrants/${name}`, content);
     }
   }
 

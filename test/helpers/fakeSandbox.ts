@@ -44,7 +44,7 @@ export class FakeSandboxRunner implements CommandRunner {
       mkdirSync(join(dir, platform), { recursive: true });
       writeFileSync(join(dir, platform, "CMakeLists.txt"), "# plateforme\n");
       mkdirSync(join(dir, "test"), { recursive: true });
-      writeFileSync(join(dir, "test", "widget_test.dart"), "// supprimé par l'usine\n");
+      writeFileSync(join(dir, "test", "widget_test.dart"), "// supprimé par juego\n");
       writeFileSync(join(dir, "README.md"), "# jeu\n");
       return ok();
     }

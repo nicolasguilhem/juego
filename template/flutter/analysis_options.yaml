@@ -1,4 +1,4 @@
-# Fichier verrouillé par l'usine.
+# Fichier verrouillé par juego.
 include: package:flutter_lints/flutter.yaml
 
 analyzer:

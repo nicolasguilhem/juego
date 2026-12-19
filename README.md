@@ -1,6 +1,6 @@
-# L'usine à jeux
+# Juego
 
-L'usine à jeux permet à un enfant de 10 à 12 ans d'inventer et de fabriquer son propre jeu 2D, en discutant avec elle comme avec un chef d'atelier. Elle transforme l'idée de l'enfant en spécification, puis en identité visuelle, puis en application Flutter qui tourne sur l'ordinateur familial, et l'améliore ensuite à partir de ses retours.
+Juego permet à un enfant de 10 à 12 ans d'inventer et de fabriquer son propre jeu 2D, en discutant avec lui comme avec un chef d'atelier. Il transforme l'idée de l'enfant en spécification, puis en identité visuelle, puis en application Flutter qui tourne sur l'ordinateur familial, et l'améliore ensuite à partir de ses retours.
 
 Chaque jeu respecte une architecture technique stricte et commune (jeu 2D hors ligne, sans images, accessible de 7 à 77 ans), décrite dans [`docs/exemples/architecture-technique.md`](docs/exemples/architecture-technique.md).
 
@@ -8,11 +8,11 @@ Chaque jeu respecte une architecture technique stricte et commune (jeu 2D hors l
 
 | Station | Ce qui se passe |
 |---|---|
-| Mon idée | L'usine discute avec l'enfant et remplit la fiche de son jeu. Les idées hors périmètre reçoivent une alternative. |
+| Mon idée | Juego discute avec l'enfant et remplit la fiche de son jeu. Les idées hors périmètre reçoivent une alternative. |
 | Je valide | L'enfant valide la « carte d'identité » de son jeu, avec des exemples à deviner. |
 | Mon style | L'enfant choisit l'ambiance, la couleur, les boutons, le nom et l'icône. |
 | Je valide | L'enfant valide les maquettes des écrans. |
-| Fabrication | Un agent de code (OpenCode) écrit le jeu dans une sandbox isolée ; l'usine vérifie tout. |
+| Fabrication | Un agent de code (OpenCode) écrit le jeu dans une sandbox isolée ; juego vérifie tout. |
 | Je teste et j'améliore | L'enfant joue, répond à un petit sondage et choisit les améliorations. |
 
 ## Démarrage rapide (adulte)
@@ -21,11 +21,11 @@ Prérequis : Node.js 22, git, Flutter avec la chaîne de compilation de bureau d
 
 ```sh
 npm install
-mkdir -p ~/.usine && cp config.example.json ~/.usine/config.json   # puis l'adapter
-export USINE_CLE_PRINCIPAL=...                                   # clés des fournisseurs
-npm run usine -- diagnostic
-npm run usine -- installer
-npm start                                                        # http://127.0.0.1:4317
+mkdir -p ~/.juego && cp config.example.json ~/.juego/config.json   # puis l'adapter
+export JUEGO_CLE_PRINCIPAL=...                                   # clés des fournisseurs
+npm run juego -- diagnostic
+npm run juego -- installer
+npm start                                                        # ouvre http://127.0.0.1:4317 (premier lancement guidé)
 ```
 
 ## Documentation
@@ -43,7 +43,7 @@ npm start                                                        # http://127.0.
 
 ```
 src/
-  domain/       machine à états de l'usine
+  domain/       machine à états de juego
   workshops/    phases 1 à 4 et 6 : entretiens, rédaction, maquettes, retours
   pipeline/     phase 5 : plan, fabrication, vérification, build
   agent/        adaptateur OpenCode
@@ -54,10 +54,11 @@ src/
   storage/      projets sur disque, journal, versionnage git
   template/     gabarit Flutter, jetons de design, thème généré
   progress/     événements d'avancement traduits pour l'enfant
-  server/       interface locale (navigateur)
+  server/       application locale (navigateur) : enfant, espace parent, configuration
+lanceurs/           lanceurs double-clic (macOS, Windows, Linux)
   cli.ts        ligne de commande
 template/flutter/   gabarit du projet de jeu (étape 1 du plan)
-kit/usine-flutter/  kit sbx : SDK Flutter figé et cache pub hors ligne
+kit/juego-flutter/  kit sbx : SDK Flutter figé et cache pub hors ligne
 docs/               documentation et entrants d'exemple (Mastermind)
 test/               tests (node:test)
 ```

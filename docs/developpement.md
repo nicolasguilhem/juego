@@ -7,7 +7,7 @@ npm install
 npm run typecheck    # vérification des types (TypeScript strict)
 npm test             # tests (node:test)
 npm run check        # les deux
-npm run usine -- …   # ligne de commande
+npm run juego -- …   # ligne de commande
 npm start            # interface sur http://127.0.0.1:4317
 ```
 

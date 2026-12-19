@@ -37,7 +37,7 @@ const QUARANTINE = "quarantaine";
  * sandbox agent jetable → commits récupérés en quarantaine → contrôles
  * statiques sur l'hôte → Gardien sur les textes du jeu → vérification dans une
  * sandbox neuve → relecture des tests (si demandé) → fusion et verrouillage.
- * L'agent dit « terminé » ; c'est l'usine qui décide si c'est vrai.
+ * L'agent dit « terminé » ; c'est juego qui décide si c'est vrai.
  */
 export class Fabrication {
   private readonly uniqueId: () => string;
@@ -134,7 +134,7 @@ export class Fabrication {
         inputs: this.collectInputs(),
       });
       const prompt = feedback
-        ? `${step.prompt}\n\nTa tentative précédente a été refusée par les contrôles de l'usine. Corrige ces problèmes :\n${feedback}`
+        ? `${step.prompt}\n\nTa tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :\n${feedback}`
         : step.prompt;
       const run = await agent.run(agentBox, prompt, tier, (event) => this.relayAgentEvent(step.id, event));
       this.project.journal({ kind: "agentRun", step: step.id, attempt, tier, exitCode: run.exitCode, tokens: run.tokens, summary: run.summary.slice(0, 2000) });
@@ -272,13 +272,13 @@ export class Fabrication {
 
 export class GuardianUnavailableError extends Error {
   constructor(cause?: string) {
-    super(`Le Gardien est indisponible : l'usine se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
+    super(`Le Gardien est indisponible : juego se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
   }
 }
 
 export function sandboxName(slug: string, stepId: string, attempt: number, id: string, role: "a" | "v"): string {
-  const safe = `usine-${slug}-${stepId}-${attempt}-${id}-${role}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-  return safe.length <= 63 ? safe : `usine-${sha256(safe).slice(0, 20)}-${role}`;
+  const safe = `juego-${slug}-${stepId}-${attempt}-${id}-${role}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  return safe.length <= 63 ? safe : `juego-${sha256(safe).slice(0, 20)}-${role}`;
 }
 
 function toPosix(p: string): string {

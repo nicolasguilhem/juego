@@ -1,8 +1,8 @@
-# Architecture de l'usine
+# Architecture de juego
 
 ## Principe directeur
 
-L'usine applique à elle-même la philosophie des jeux qu'elle fabrique : un orchestrateur déterministe pilote une machine à états, et les LLM ne sont que des ouvriers spécialisés aux rôles étroits. Tout ce qui peut être vérifié par du code (contraste, dépendances, imports, couverture, verrous) l'est par du code. Aucun LLM ne déclenche un changement de phase : seuls un choix de l'enfant à une porte ou le succès d'un contrôle déterministe font avancer l'usine.
+Juego applique à lui-même la philosophie des jeux qu'il fabrique : un orchestrateur déterministe pilote une machine à états, et les LLM ne sont que des ouvriers spécialisés aux rôles étroits. Tout ce qui peut être vérifié par du code (contraste, dépendances, imports, couverture, verrous) l'est par du code. Aucun LLM ne déclenche un changement de phase : seuls un choix de l'enfant à une porte ou le succès d'un contrôle déterministe font avancer juego.
 
 ## Vue d'ensemble
 
@@ -32,7 +32,7 @@ La pile technique est TypeScript sur Node.js 22, sans framework : `zod` pour la 
 
 | Dossier | Rôle | Dépend de |
 |---|---|---|
-| `domain/` | Machine à états de l'usine, stations | rien |
+| `domain/` | Machine à états de juego, stations | rien |
 | `storage/` | Projets sur disque, métadonnées, journal | `domain`, `process` |
 | `process/` | Exécution de commandes (injectable), git sécurisé | rien |
 | `llm/` | Client compatible OpenAI, routage par niveau, budget | `config` |
@@ -68,7 +68,7 @@ stateDiagram-v2
   feedback --> done: gameFinished
 ```
 
-Un événement non accepté dans la phase courante est refusé explicitement, sans modifier l'état (`src/domain/factoryState.ts`). L'état est persisté dans `projet.json` après chaque transition : l'usine reprend exactement où elle s'était arrêtée.
+Un événement non accepté dans la phase courante est refusé explicitement, sans modifier l'état (`src/domain/factoryState.ts`). L'état est persisté dans `projet.json` après chaque transition : juego reprend exactement où il s'était arrêté.
 
 ## Rôles LLM et niveaux de modèles
 
@@ -102,7 +102,7 @@ sequenceDiagram
   O->>A: sbx rm
 ```
 
-Le plan suit la section 14 de l'architecture des jeux. L'étape 1 est réalisée sans LLM par le gabarit ; l'étape 2 est découpée en 2a (tests du noyau écrits à partir des exemples, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests sans les toucher). Les étapes 3 à 8 suivent. En cas de refus, le retour des contrôles est renvoyé à l'agent ; une étape de niveau `standard` passe au `frontier` après un échec ; après `maxAttemptsPerStep` échecs, l'usine passe en `needsAdult`.
+Le plan suit la section 14 de l'architecture des jeux. L'étape 1 est réalisée sans LLM par le gabarit ; l'étape 2 est découpée en 2a (tests du noyau écrits à partir des exemples, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests sans les toucher). Les étapes 3 à 8 suivent. En cas de refus, le retour des contrôles est renvoyé à l'agent ; une étape de niveau `standard` passe au `frontier` après un échec ; après `maxAttemptsPerStep` échecs, juego passe en `needsAdult`.
 
 Une itération d'amélioration (après les retours de l'enfant) utilise un plan court : nouveaux tests verrouillés si les règles changent, puis implémentation du delta avec toute la suite de tests en non-régression.
 
@@ -122,16 +122,16 @@ Une itération d'amélioration (après les retours de l'enfant) utilise un plan 
   retours/                     sondages, propositions, changements choisis
   source/                      dépôt git du jeu Flutter (étiquettes par étape)
   builds/vN/<plateforme>/      exécutables construits
-  journal/evenements.jsonl     tout ce que l'usine a fait, horodaté
+  journal/evenements.jsonl     tout ce que juego a fait, horodaté
 ```
 
 ## Décisions structurantes
 
 | Décision | Raison |
 |---|---|
-| Agent de code externe (OpenCode) plutôt qu'une boucle maison | La boucle « écrire, tester, corriger » est la partie la plus coûteuse à construire ; l'usine garde le contrôle par ses propres vérifications. |
+| Agent de code externe (OpenCode) plutôt qu'une boucle maison | La boucle « écrire, tester, corriger » est la partie la plus coûteuse à construire ; juego garde le contrôle par ses propres vérifications. |
 | OpenCode | Open source, compatible avec tout fournisseur OpenAI, pilotable en non interactif. L'interface `CodingAgent` permet d'ajouter d'autres agents. |
-| Docker Sandboxes en mode clone | Isolation par microVM ; l'agent ne touche jamais aux fichiers de l'hôte ; l'usine récupère des commits. |
+| Docker Sandboxes en mode clone | Isolation par microVM ; l'agent ne touche jamais aux fichiers de l'hôte ; juego récupère des commits. |
 | Vérification dans une seconde sandbox | L'agent a les droits sudo dans la sienne et pourrait y altérer l'outillage. |
 | Jetons de design calculés sans LLM | Le contraste est garanti par construction ; le thème du jeu est généré depuis les mêmes jetons que les maquettes. |
 | Build limité à la machine hôte | Décision de la v1 ; la déviation est inscrite dans `projet.json`, le code de `lib/` reste multiplateforme. |

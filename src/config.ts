@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 
 /** Un fournisseur compatible avec l'API OpenAI (Chat Completions). */
@@ -17,7 +17,7 @@ const modelRefSchema = z.object({ provider: z.string(), model: z.string() });
 export const TIERS = ["light", "standard", "frontier"] as const;
 export type Tier = (typeof TIERS)[number];
 
-/** Rôles de l'usine et niveau de modèle par défaut de chacun. */
+/** Rôles de juego et niveau de modèle par défaut de chacun. */
 export const ROLE_TIERS = {
   interviewer: "light",
   kidSummary: "light",
@@ -35,7 +35,7 @@ export type Role = keyof typeof ROLE_TIERS;
 
 export const configSchema = z.object({
   version: z.literal(1),
-  projectsDir: z.string().default(join(homedir(), "UsineAJeux", "projets")),
+  projectsDir: z.string().default(join(homedir(), "Juego", "projets")),
   llm: z.object({
     providers: z.array(providerSchema).min(1),
     tiers: z.object({ light: modelRefSchema, standard: modelRefSchema, frontier: modelRefSchema }),
@@ -47,10 +47,10 @@ export const configSchema = z.object({
   }),
   sandbox: z.object({
     sbxCommand: z.string().default("sbx"),
-    /** Version de sbx validée avec l'usine ; une autre version déclenche un avertissement. */
+    /** Version de sbx validée avec juego ; une autre version déclenche un avertissement. */
     pinnedSbxVersion: z.string().optional(),
     /** Référence du kit Flutter (chemin local ou image publiée). */
-    flutterKit: z.string().default("./kit/usine-flutter"),
+    flutterKit: z.string().default("./kit/juego-flutter"),
     agentWorkload: z.string().default("opencode"),
     verifyWorkload: z.string().default("shell"),
     opencodeCommand: z.string().default("opencode"),
@@ -77,13 +77,13 @@ export type FactoryConfig = z.infer<typeof configSchema>;
 export type ProviderConfig = z.infer<typeof providerSchema>;
 
 export function defaultConfigPath(): string {
-  return process.env.USINE_CONFIG ?? join(homedir(), ".usine", "config.json");
+  return process.env.JUEGO_CONFIG ?? join(homedir(), ".juego", "config.json");
 }
 
 export function loadConfig(path = defaultConfigPath()): FactoryConfig {
   if (!existsSync(path)) {
     throw new Error(
-      `Configuration introuvable : ${path}. Un adulte doit lancer « usine installer » (voir docs/installation.md).`,
+      `Configuration introuvable : ${path}. Un adulte doit lancer « juego installer » (voir docs/installation.md).`,
     );
   }
   return parseConfig(JSON.parse(readFileSync(path, "utf8")));
@@ -108,4 +108,19 @@ export function providerById(config: FactoryConfig, id: string): ProviderConfig 
   const provider = config.llm.providers.find((p) => p.id === id);
   if (!provider) throw new Error(`Fournisseur inconnu : ${id}`);
   return provider;
+}
+
+/** Valide puis écrit la configuration telle que saisie (les « ~ » restent lisibles). Aucune clé n'y figure. */
+export function saveConfig(raw: unknown, path = defaultConfigPath()): FactoryConfig {
+  const config = parseConfig(raw);
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(raw, null, 2)}\n`);
+  renameSync(temporary, path);
+  return config;
+}
+
+/** Lit le fichier de configuration brut, ou null s'il n'existe pas encore. */
+export function readRawConfig(path = defaultConfigPath()): unknown | null {
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
 }

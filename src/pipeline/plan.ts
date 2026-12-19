@@ -26,7 +26,7 @@ export interface PlanStep {
   reviewTestsAgainstSpec?: boolean;
 }
 
-const COMMON = `Lis d'abord ~/usine/entrants/architecture-technique.md, ~/usine/entrants/specification.md et, s'il existe, ~/usine/entrants/design.md.`;
+const COMMON = `Lis d'abord ~/juego/entrants/architecture-technique.md, ~/juego/entrants/specification.md et, s'il existe, ~/juego/entrants/design.md.`;
 
 /** Plan générique de architecture-technique.md (section 14), étapes 2 à 8 ; l'étape 1 est faite par le gabarit. */
 export function initialPlan(): PlanStep[] {
@@ -71,7 +71,7 @@ Respecte la section 5 de l'architecture (immuabilité, fonctions pures, aléatoi
       tier: "standard",
       prompt: `${COMMON}
 Étape 4 du plan. Crée les composants réutilisables de lib/ui/widgets/ décrits dans la spécification, dessinés par le code (aucune image), avec leurs libellés Semantics en français issus de lib/l10n/app_fr.arb.
-Utilise uniquement le thème de lib/ui/theme/ (verrouillé, généré par l'usine). Écris les tests de widgets dans test/ui/.`,
+Utilise uniquement le thème de lib/ui/theme/ (verrouillé, généré par juego). Écris les tests de widgets dans test/ui/.`,
       criteria: { analyze: true, tests: "pass", coreCoverage: 100 },
     },
     {
@@ -149,16 +149,16 @@ Tous les tests doivent passer, y compris ceux des itérations précédentes.`,
 /** Consignes permanentes de l'agent (fichier AGENTS.md global dans la sandbox). */
 export function buildAgentsMd(input: { gameName: string; dartPackage: string; lockedPaths: string[] }): string {
   const locked = input.lockedPaths.length > 0 ? input.lockedPaths.map((p) => `- ${p}`).join("\n") : "- (aucun pour l'instant)";
-  return `# Consignes de l'usine à jeux
+  return `# Consignes de juego
 
-Tu es l'atelier de développement d'une usine qui fabrique des jeux pour des enfants de 7 à 77 ans.
+Tu es l'atelier de développement de juego, une application qui fabrique des jeux pour des enfants de 7 à 77 ans.
 Le jeu s'appelle « ${input.gameName} » (paquet Dart \`${input.dartPackage}\`).
 
 ## Entrants (lecture seule)
 
-- ~/usine/entrants/architecture-technique.md : architecture à suivre STRICTEMENT.
-- ~/usine/entrants/specification.md : règles et fonctionnalités du jeu.
-- ~/usine/entrants/design.md et design-tokens.json : identité visuelle, si présents.
+- ~/juego/entrants/architecture-technique.md : architecture à suivre STRICTEMENT.
+- ~/juego/entrants/specification.md : règles et fonctionnalités du jeu.
+- ~/juego/entrants/design.md et design-tokens.json : identité visuelle, si présents.
 
 ## Règles absolues
 
@@ -169,9 +169,9 @@ ${locked}
 4. Toute chaîne affichée ou libellé d'accessibilité va dans lib/l10n/app_fr.arb, en français simple et bienveillant.
 5. Respecte les couches : ui → game → core ; lib/core est du Dart pur sans aucun import de package.
 6. Avant de terminer : \`flutter pub get --offline\`, \`flutter analyze\` puis \`flutter test\`. Corrige jusqu'à ce que ce soit vert.
-7. Tu n'as pas besoin de faire de commit : l'usine s'en charge.
+7. Tu n'as pas besoin de faire de commit : juego s'en charge.
 8. Termine par un compte rendu de trois lignes maximum.
 
-L'usine vérifie elle-même tout ton travail dans un environnement séparé : un test modifié ou une règle contournée est toujours détecté et refusé.
+Juego vérifie lui-même tout ton travail dans un environnement séparé : un test modifié ou une règle contournée est toujours détecté et refusé.
 `;
 }

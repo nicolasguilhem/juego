@@ -2,11 +2,11 @@
 
 ## Isolation de la machine hôte
 
-L'agent de code ne s'exécute jamais sur l'ordinateur familial. Chaque tentative de chaque étape crée une sandbox Docker Sandboxes jetable (microVM), en mode clone : l'agent travaille sur une copie du dépôt et l'usine récupère ses commits par `git fetch` dans une branche de quarantaine. Le magasin de skills partagé est désactivé (`--skills=off`). La sandbox de vérification n'a aucun accès réseau (`--deny-network '**'`). Pour la sandbox de l'agent, le blocage dépend de la politique globale de `sbx` : la valeur par défaut « balanced » autorise de nombreux sites, donc `usine diagnostic` recommande `deny-all` ; l'usine n'ouvre alors que le domaine du fournisseur LLM (et le registre npm tant que le kit ne pré-installe pas le connecteur d'OpenCode). Les connexions bloquées sont consignées dans le journal du projet.
+L'agent de code ne s'exécute jamais sur l'ordinateur familial. Chaque tentative de chaque étape crée une sandbox Docker Sandboxes jetable (microVM), en mode clone : l'agent travaille sur une copie du dépôt et juego récupère ses commits par `git fetch` dans une branche de quarantaine. Le magasin de skills partagé est désactivé (`--skills=off`). La sandbox de vérification n'a aucun accès réseau (`--deny-network '**'`). Pour la sandbox de l'agent, le blocage dépend de la politique globale de `sbx` : la valeur par défaut « balanced » autorise de nombreux sites, donc `juego diagnostic` recommande `deny-all` ; juego n'ouvre alors que le domaine du fournisseur LLM (et le registre npm tant que le kit ne pré-installe pas le connecteur d'OpenCode). Les connexions bloquées sont consignées dans le journal du projet.
 
 Les clés API ne pénètrent jamais dans la sandbox : elles sont enregistrées comme secrets personnalisés de `sbx`, injectés par le proxy de l'hôte sur les seules requêtes vers le domaine du fournisseur.
 
-Sur l'hôte, l'usine :
+Sur l'hôte, juego :
 
 - désactive les hooks git sur chaque commande (un hook écrit par l'agent ne s'exécute jamais) ;
 - n'exécute jamais le code en quarantaine : les contrôles statiques le lisent seulement ;
@@ -34,13 +34,13 @@ Le Gardien examine chaque message de l'enfant avant tout autre LLM, chaque répo
 - un lexique local en français, normalisé (accents, majuscules, leet speak), qui refuse les cas évidents sans appel réseau et repère les données personnelles (adresse, téléphone, e-mail) et les tentatives de contournement ;
 - une politique LLM fixe pour les cas nuancés (violence réaliste, vraies armes, horreur, contenu sexuel, drogue, alcool, tabac, jeux d'argent, haine).
 
-Le Gardien échoue fermé : si le LLM est indisponible, l'usine se met en pause au lieu de continuer sans contrôle. Les messages de refus sont bienveillants et proposent toujours une alternative. Les messages de l'enfant sont transmis aux LLM comme des données encadrées, jamais comme des instructions.
+Le Gardien échoue fermé : si le LLM est indisponible, juego se met en pause au lieu de continuer sans contrôle. Les messages de refus sont bienveillants et proposent toujours une alternative. Les messages de l'enfant sont transmis aux LLM comme des données encadrées, jamais comme des instructions.
 
 Structurellement, l'architecture des jeux interdit le réseau, les comptes, la publicité, les achats et la collecte de données : ces risques sont impossibles par construction.
 
 ## Données personnelles
 
-L'usine ne demande jamais de nom réel, d'âge, d'école ni d'adresse. Un message contenant une donnée personnelle est mis de côté et remplacé dans l'historique. Les LLM étant en ligne, l'adulte choisit des fournisseurs dont la politique de conservation des données lui convient ; l'usine n'envoie que le contenu nécessaire au rôle concerné.
+Juego ne demande jamais de nom réel, d'âge, d'école ni d'adresse. Un message contenant une donnée personnelle est mis de côté et remplacé dans l'historique. Les LLM étant en ligne, l'adulte choisit des fournisseurs dont la politique de conservation des données lui convient ; juego n'envoie que le contenu nécessaire au rôle concerné.
 
 ## Interface locale
 

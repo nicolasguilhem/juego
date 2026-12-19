@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ui/app.dart';
 
-/// Point d'entrée. Fichier verrouillé par l'usine.
+/// Point d'entrée. Fichier verrouillé par juego.
 void main() {
   runApp(const ProviderScope(child: GameApp()));
 }

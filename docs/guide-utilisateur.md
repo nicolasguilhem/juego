@@ -4,13 +4,13 @@
 
 ### Inventer un nouveau jeu
 
-Ouvre l'usine, touche « Inventer un nouveau jeu » et donne un nom à ton jeu. Tu pourras le changer plus tard.
+Ouvre juego, touche « Inventer un nouveau jeu » et donne un nom à ton jeu. Tu pourras le changer plus tard.
 
 ### Station 1 : Mon idée
 
 Le chef d'atelier te pose des questions sur ton jeu, une à la fois. Tu peux écrire ta réponse ou toucher une des propositions. À droite, la fiche de ton jeu se remplit ; une coche ✓ veut dire que vous êtes d'accord sur ce point.
 
-Certaines idées ne sont pas possibles dans l'usine (jouer sur Internet, des jeux qui vont très vite, des photos, du son). Le chef d'atelier te proposera toujours quelque chose qui ressemble à ton idée. Ce qui n'est pas possible tout de suite est rangé dans ta boîte à idées pour plus tard.
+Certaines idées ne sont pas possibles dans juego (jouer sur Internet, des jeux qui vont très vite, des photos, du son). Le chef d'atelier te proposera toujours quelque chose qui ressemble à ton idée. Ce qui n'est pas possible tout de suite est rangé dans ta boîte à idées pour plus tard.
 
 Quand toute la fiche est cochée, touche « J'ai fini, montre-moi ! ».
 
@@ -28,17 +28,19 @@ Tu vois les écrans de ton jeu. Le bouton « Clair / sombre » te montre les deu
 
 ### Station 5 : Fabrication
 
-Touche « Fabriquer mon jeu ». L'usine travaille toute seule ; ça peut prendre longtemps (souvent plus d'une demi-heure). Tu peux suivre ce qu'elle fait dans le fil du chef d'atelier. Si elle bloque, elle te demandera d'appeler un adulte.
+Touche « Fabriquer mon jeu ». Juego travaille tout seul ; ça peut prendre longtemps (souvent plus d'une demi-heure). Tu peux suivre ce qu'il fait dans le fil du chef d'atelier. S'il bloque, il te demandera d'appeler un adulte.
 
 ### Station 6 : Je teste et j'améliore
 
-Touche « Jouer à mon jeu ». Quand tu as fini, ferme le jeu et réponds au petit sondage. L'usine te propose des améliorations : coche celles que tu veux, et elle refabrique ton jeu. Quand tu es content, touche « Mon jeu est fini ! ».
+Touche « Jouer à mon jeu ». Quand tu as fini, ferme le jeu et réponds au petit sondage. Juego te propose des améliorations : coche celles que tu veux, et il refabrique ton jeu. Quand tu es content, touche « Mon jeu est fini ! ».
 
 ## Pour l'adulte qui accompagne
 
 - Votre présence est demandée à chaque porte de validation et au choix des améliorations. Elle n'est pas bloquante, mais elle est consignée dans le journal du projet.
-- Si l'usine affiche « Appelle un adulte » pendant la fabrication, consultez le rapport (« Voir les détails techniques » dans l'interface, ou `journal/evenements.jsonl` du projet). Après correction (configuration, clé, budget), lancez `npm run usine -- reprendre <projet>` puis relancez la fabrication.
-- Si l'usine signale qu'un message de l'enfant évoque une détresse, prenez le temps d'en parler avec lui. L'usine n'est pas un interlocuteur pour ces sujets.
-- Les projets sont dans `~/UsineAJeux/projets/<projet>/` : entrants versionnés, code source du jeu (`source/`, dépôt git avec une étiquette par étape), exécutables (`builds/`), conversations et journal.
-- La boîte à idées (`entrants/idees-plus-tard.md`) garde tout ce que l'enfant a demandé et que l'usine ne sait pas encore faire.
+- Quand juego demande « Un adulte est là », tapez le code parent : c'est ce code qui valide votre présence.
+- Si juego affiche « Appelle un adulte » pendant la fabrication, ouvrez l'onglet « Mes jeux » (bouton « Je suis un adulte »), déverrouillez l'espace parent et lisez le rapport. Après correction (configuration, clé, budget), touchez « Reprendre la fabrication » puis relancez la fabrication depuis l'onglet « Jouer ». La ligne de commande reste possible : `npm run juego -- reprendre <projet>`.
+- L'onglet « Configuration » modifie les fournisseurs et les réglages ; l'onglet « Vérification » teste l'installation.
+- Si juego signale qu'un message de l'enfant évoque une détresse, prenez le temps d'en parler avec lui. Juego n'est pas un interlocuteur pour ces sujets.
+- Les projets sont dans `~/Juego/projets/<projet>/` : entrants versionnés, code source du jeu (`source/`, dépôt git avec une étiquette par étape), exécutables (`builds/`), conversations et journal.
+- La boîte à idées (`entrants/idees-plus-tard.md`) garde tout ce que l'enfant a demandé et que juego ne sait pas encore faire.
 - Le budget de tokens par projet se règle dans la configuration (`llm.maxTokensPerProject`).

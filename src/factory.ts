@@ -42,7 +42,7 @@ export interface FactoryOptions {
   bus?: ProgressBus;
 }
 
-/** Point d'entrée unique de l'usine, utilisé par le CLI et par l'interface. */
+/** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
   readonly store: ProjectStore;
   readonly bus: ProgressBus;
@@ -305,7 +305,7 @@ export class Factory {
     return { status: "ready", executable: build.executable };
   }
 
-  /** Lance la dernière version construite ; à la fermeture, l'usine passe au sondage. */
+  /** Lance la dernière version construite ; à la fermeture, juego passe au sondage. */
   async play(slug: string): Promise<{ exitCode: number; crashed: boolean }> {
     const project = this.store.open(slug);
     const meta = project.readMeta();
@@ -378,8 +378,8 @@ export class Factory {
             id: "sbx:reseau-agent",
             ok: denyAll,
             message: denyAll
-              ? "politique réseau globale : tout est bloqué sauf les destinations ouvertes par l'usine"
-              : `politique réseau globale « ${c.message ?? "inconnue"} » : la sandbox de l'agent peut joindre d'autres sites que le fournisseur LLM (recommandé : sbx policy reset puis sbx policy init deny-all, avant « usine installer »)`,
+              ? "politique réseau globale : tout est bloqué sauf les destinations ouvertes par juego"
+              : `politique réseau globale « ${c.message ?? "inconnue"} » : la sandbox de l'agent peut joindre d'autres sites que le fournisseur LLM (recommandé : sbx policy reset puis sbx policy init deny-all, avant « juego installer »)`,
           });
         }
       }
@@ -448,7 +448,7 @@ export class Factory {
   }
 }
 
-/** Les chemins de kit relatifs sont résolus depuis la racine de l'usine. */
+/** Les chemins de kit relatifs sont résolus depuis la racine de juego. */
 function resolveKit(kit: string): string {
   if (!kit.startsWith(".")) return kit;
   return isAbsolute(kit) ? kit : resolve(join(TEMPLATE_DIR, "..", ".."), kit);
