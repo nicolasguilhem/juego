@@ -1,0 +1,138 @@
+# Architecture de l'usine
+
+## Principe directeur
+
+L'usine applique à elle-même la philosophie des jeux qu'elle fabrique : un orchestrateur déterministe pilote une machine à états, et les LLM ne sont que des ouvriers spécialisés aux rôles étroits. Tout ce qui peut être vérifié par du code (contraste, dépendances, imports, couverture, verrous) l'est par du code. Aucun LLM ne déclenche un changement de phase : seuls un choix de l'enfant à une porte ou le succès d'un contrôle déterministe font avancer l'usine.
+
+## Vue d'ensemble
+
+```mermaid
+flowchart LR
+  subgraph Hôte
+    UI[Interface navigateur<br/>127.0.0.1] --> SRV[Serveur local]
+    CLI[Ligne de commande] --> F
+    SRV --> F[Factory<br/>orchestrateur]
+    F --> W[Ateliers<br/>phases 1-4 et 6]
+    F --> P[Fabrication<br/>phase 5]
+    W --> LLM[Client LLM<br/>OpenAI-compatible]
+    W --> G[Gardien]
+    P --> C[Contrôles statiques]
+    P --> G
+    P --> B[Build hôte<br/>flutter build]
+    F --> S[(Projets<br/>git + JSON)]
+  end
+  P --> SA[Sandbox agent<br/>OpenCode + Flutter]
+  P --> SV[Sandbox vérification<br/>Flutter, sans LLM]
+  SA --> PROV[Fournisseur LLM]
+```
+
+La pile technique est TypeScript sur Node.js 22, sans framework : `zod` pour la validation, `node:test` pour les tests, `tsx` pour l'exécution. L'interface est une page HTML servie localement.
+
+## Couches du code
+
+| Dossier | Rôle | Dépend de |
+|---|---|---|
+| `domain/` | Machine à états de l'usine, stations | rien |
+| `storage/` | Projets sur disque, métadonnées, journal | `domain`, `process` |
+| `process/` | Exécution de commandes (injectable), git sécurisé | rien |
+| `llm/` | Client compatible OpenAI, routage par niveau, budget | `config` |
+| `guardrails/` | Lexique et Gardien | `llm` |
+| `checks/` | Contrôles statiques, couverture | `storage` |
+| `sandbox/` | Pilote `sbx` | `process` |
+| `agent/` | Adaptateur OpenCode | `sandbox`, `config` |
+| `template/` | Gabarit Flutter, jetons de design, thème | `checks`, `storage` |
+| `pipeline/` | Plan, fabrication, vérification, build | tout ce qui précède |
+| `workshops/` | Entretiens, rédaction, maquettes, retours | `llm`, `guardrails`, `storage`, `template` |
+| `progress/` | Événements d'avancement et phrases d'enfant | `agent` |
+| `factory.ts` | Point d'entrée unique (CLI et serveur) | tout |
+| `server/`, `cli.ts` | Interfaces | `factory` |
+
+Toute exécution de processus passe par l'interface `CommandRunner`, ce qui permet de tester la fabrication de bout en bout avec un faux `sbx` (voir `test/helpers/fakeSandbox.ts`).
+
+## Machine à états
+
+```mermaid
+stateDiagram-v2
+  [*] --> specInterview
+  specInterview --> specGate: specReady
+  specGate --> designInterview: specApproved
+  specGate --> specInterview: specRejected (révision)
+  designInterview --> designGate: designReady
+  designGate --> implementing: designApproved
+  designGate --> designInterview: designRejected (révision)
+  implementing --> playtest: buildSucceeded
+  implementing --> needsAdult: buildFailed
+  needsAdult --> implementing: adultResolved
+  playtest --> feedback: playtestFinished
+  feedback --> implementing: changesChosen (itération + 1)
+  feedback --> done: gameFinished
+```
+
+Un événement non accepté dans la phase courante est refusé explicitement, sans modifier l'état (`src/domain/factoryState.ts`). L'état est persisté dans `projet.json` après chaque transition : l'usine reprend exactement où elle s'était arrêtée.
+
+## Rôles LLM et niveaux de modèles
+
+| Niveau | Rôles |
+|---|---|
+| `light` | Interviewer, carte d'identité, traduction des retours |
+| `standard` | Rédacteur de spec, Designer, Analyste des retours, Gardien, corrections simples de l'agent |
+| `frontier` | Agent de code, Contrôleur de conformité, recalcul des exemples |
+
+Chaque niveau pointe vers un couple fournisseur et modèle, et chaque fournisseur peut être différent. Un rôle peut changer de niveau par `llm.roleOverrides`. Les messages d'avancement de la fabrication ne passent par aucun LLM : ils viennent de gabarits de phrases (`src/progress/events.ts`).
+
+## Flux de fabrication (phase 5)
+
+```mermaid
+sequenceDiagram
+  participant O as Orchestrateur (hôte)
+  participant A as Sandbox agent
+  participant V as Sandbox vérification
+  O->>A: sbx create --clone (dépôt du jeu)
+  O->>A: configuration OpenCode + AGENTS.md + entrants
+  O->>A: opencode run (étape du plan)
+  A-->>O: événements NDJSON (avancement)
+  O->>A: commit dans la sandbox
+  O->>O: git fetch → branche de quarantaine
+  O->>O: contrôles statiques du diff (sans exécution)
+  O->>O: Gardien sur les textes du jeu (ARB)
+  O->>V: sbx create --clone (révision en quarantaine)
+  V-->>O: analyze, test, couverture
+  O->>O: relecture des tests contre la spec (si l'étape l'exige)
+  O->>O: fusion en avance rapide, verrouillage, étiquette git
+  O->>A: sbx rm
+```
+
+Le plan suit la section 14 de l'architecture des jeux. L'étape 1 est réalisée sans LLM par le gabarit ; l'étape 2 est découpée en 2a (tests du noyau écrits à partir des exemples, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests sans les toucher). Les étapes 3 à 8 suivent. En cas de refus, le retour des contrôles est renvoyé à l'agent ; une étape de niveau `standard` passe au `frontier` après un échec ; après `maxAttemptsPerStep` échecs, l'usine passe en `needsAdult`.
+
+Une itération d'amélioration (après les retours de l'enfant) utilise un plan court : nouveaux tests verrouillés si les règles changent, puis implémentation du delta avec toute la suite de tests en non-régression.
+
+## Données d'un projet
+
+```
+<projectsDir>/<projet>/
+  projet.json                  phase, itération, verrous, builds, déviations
+  entrants/                    dépôt git
+    architecture-technique.md  copie figée
+    specification.md
+    fiche-jeu.json, carte-identite.json, fiche-style.json
+    design/design.md, design-tokens.json, maquettes/maquettes.html
+    idees-plus-tard.md
+    historique/                versions précédentes de la spec et du design
+  conversations/               historique JSONL de chaque entretien
+  retours/                     sondages, propositions, changements choisis
+  source/                      dépôt git du jeu Flutter (étiquettes par étape)
+  builds/vN/<plateforme>/      exécutables construits
+  journal/evenements.jsonl     tout ce que l'usine a fait, horodaté
+```
+
+## Décisions structurantes
+
+| Décision | Raison |
+|---|---|
+| Agent de code externe (OpenCode) plutôt qu'une boucle maison | La boucle « écrire, tester, corriger » est la partie la plus coûteuse à construire ; l'usine garde le contrôle par ses propres vérifications. |
+| OpenCode | Open source, compatible avec tout fournisseur OpenAI, pilotable en non interactif. L'interface `CodingAgent` permet d'ajouter d'autres agents. |
+| Docker Sandboxes en mode clone | Isolation par microVM ; l'agent ne touche jamais aux fichiers de l'hôte ; l'usine récupère des commits. |
+| Vérification dans une seconde sandbox | L'agent a les droits sudo dans la sienne et pourrait y altérer l'outillage. |
+| Jetons de design calculés sans LLM | Le contraste est garanti par construction ; le thème du jeu est généré depuis les mêmes jetons que les maquettes. |
+| Build limité à la machine hôte | Décision de la v1 ; la déviation est inscrite dans `projet.json`, le code de `lib/` reste multiplateforme. |
+| Interface dans le navigateur | Simple à distribuer ; l'interface est séparée de l'orchestrateur et pourra passer dans une application de bureau. |

@@ -1,0 +1,131 @@
+import { type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
+
+export interface SbxOptions {
+  command: string;
+  /** Kit Flutter ajouté à chaque sandbox (SDK figé + cache pub pré-rempli). */
+  flutterKit: string;
+  agentWorkload: string;
+  verifyWorkload: string;
+}
+
+export interface PolicyLog {
+  allowed: Array<Record<string, unknown>>;
+  blocked: Array<Record<string, unknown>>;
+}
+
+/**
+ * Pilote du CLI `sbx` (Docker Sandboxes). Toutes les commandes passent par un
+ * CommandRunner injecté pour être testées sans microVM.
+ *
+ * Choix de sécurité :
+ * - mode clone (`--clone`) plutôt que montage du dossier : l'agent ne touche
+ *   jamais aux fichiers de l'hôte, l'usine récupère des commits par `git fetch` ;
+ * - magasin de skills partagé désactivé (`--skills=off`) ;
+ * - sandbox jetable : supprimée à la fin de chaque itération.
+ */
+export class Sbx {
+  constructor(
+    private readonly runner: CommandRunner,
+    private readonly options: SbxOptions,
+  ) {}
+
+  private run(args: string[], opts?: RunOptions): Promise<RunResult> {
+    return this.runner.run(this.options.command, args, opts);
+  }
+
+  private checked(args: string[], opts?: RunOptions): Promise<RunResult> {
+    return runChecked(this.runner, this.options.command, args, opts);
+  }
+
+  async version(): Promise<string> {
+    const result = await this.checked(["version"]);
+    const match = /(\d+\.\d+\.\d+)/.exec(result.stdout);
+    return match?.[1] ?? result.stdout.trim();
+  }
+
+  /** Diagnostic d'installation (virtualisation, daemon…), lu par identifiants stables. */
+  async diagnose(): Promise<Array<{ id: string; status: string; message?: string }>> {
+    const result = await this.run(["diagnose", "--format", "json"]);
+    try {
+      const data = JSON.parse(result.stdout) as { checks?: Array<{ id: string; status: string; message?: string }> };
+      return data.checks ?? [];
+    } catch {
+      return [{ id: "diagnose", status: "error", message: result.stderr.trim() || "sortie illisible" }];
+    }
+  }
+
+  /**
+   * Enregistre une clé API comme secret personnalisé : la sandbox ne voit
+   * qu'une valeur factice, remplacée par le proxy de l'hôte uniquement sur
+   * les requêtes vers `host`.
+   */
+  async setCustomSecret(host: string, envName: string, value: string): Promise<void> {
+    await this.checked(["secret", "set-custom", "--host", host, "--env", envName, "--value-stdin"], { stdin: value });
+  }
+
+  /** Autorise une destination réseau (tout le reste reste bloqué par défaut). */
+  async allowNetwork(hostAndPort: string): Promise<void> {
+    await this.checked(["policy", "allow", "network", hostAndPort]);
+  }
+
+  async policyLog(): Promise<PolicyLog> {
+    const result = await this.run(["policy", "log", "--format", "json"]);
+    try {
+      const data = JSON.parse(result.stdout) as Partial<PolicyLog>;
+      return { allowed: data.allowed ?? [], blocked: data.blocked ?? [] };
+    } catch {
+      return { allowed: [], blocked: [] };
+    }
+  }
+
+  /** Nom du remote git que sbx ajoute au dépôt source en mode clone. */
+  remoteName(sandboxName: string): string {
+    return `sandbox-${sandboxName}`;
+  }
+
+  async createAgentSandbox(name: string, repoDir: string): Promise<void> {
+    await this.create(name, this.options.agentWorkload, repoDir, []);
+  }
+
+  /**
+   * La vérification n'a besoin d'aucun réseau : `--deny-network '**'` refuse tout
+   * le trafic sortant de cette sandbox, quelle que soit la politique globale
+   * (un refus local l'emporte toujours sur une autorisation globale).
+   */
+  async createVerifySandbox(name: string, repoDir: string): Promise<void> {
+    await this.create(name, this.options.verifyWorkload, repoDir, ["--deny-network", "**"]);
+  }
+
+  private async create(name: string, workload: string, repoDir: string, extraFlags: string[]): Promise<void> {
+    await this.checked(
+      ["create", "--name", name, "--clone", "--skills=off", "--no-progress", ...extraFlags, "--kit", this.options.flutterKit, workload, repoDir],
+      { timeoutMs: 15 * 60_000 },
+    );
+  }
+
+  /** Exécute une commande dans la sandbox (`sbx exec <nom> -- …`). */
+  exec(name: string, command: string[], opts: RunOptions = {}): Promise<RunResult> {
+    return this.run(["exec", "--no-progress", name, "--", ...command], opts);
+  }
+
+  /** Exécute un script bash de connexion (PATH du kit chargé), depuis la racine du dépôt cloné. */
+  bash(name: string, script: string, opts: RunOptions = {}): Promise<RunResult> {
+    const prelude = 'cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && ';
+    return this.exec(name, ["bash", "-lc", prelude + script], opts);
+  }
+
+  /** Écrit un fichier sous le répertoire personnel de l'utilisateur de la sandbox. */
+  async writeHomeFile(name: string, relativePath: string, content: string): Promise<void> {
+    if (relativePath.includes("..") || relativePath.startsWith("/")) throw new Error(`Chemin refusé : ${relativePath}`);
+    const result = await this.exec(
+      name,
+      ["sh", "-c", 'p="$HOME/$1"; mkdir -p "$(dirname "$p")" && cat > "$p"', "sh", relativePath],
+      { stdin: content },
+    );
+    if (result.exitCode !== 0) throw new Error(`Écriture impossible dans la sandbox (${relativePath}) : ${result.stderr}`);
+  }
+
+  async remove(name: string): Promise<void> {
+    await this.run(["rm", "--force", name]);
+  }
+}

@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { OpencodeAgent } from "../src/agent/opencode.ts";
+import { Guardian } from "../src/guardrails/guardian.ts";
+import { Fabrication } from "../src/pipeline/fabrication.ts";
+import type { PlanStep } from "../src/pipeline/plan.ts";
+import { SandboxVerifier } from "../src/pipeline/verifier.ts";
+import { Git } from "../src/process/git.ts";
+import { NodeCommandRunner } from "../src/process/runner.ts";
+import { type ProgressEvent, ProgressBus } from "../src/progress/events.ts";
+import { Sbx } from "../src/sandbox/sbx.ts";
+import { ProjectStore } from "../src/storage/projectStore.ts";
+import { ProjectInitializer } from "../src/template/initializer.ts";
+import { FakeSandboxRunner, type Scenario, verifyOutput } from "./helpers/fakeSandbox.ts";
+import { TEST_CONFIG, fakeLlm } from "./helpers/fakeLlm.ts";
+
+const ARCH = new URL("../docs/exemples/architecture-technique.md", import.meta.url);
+const SPEC = new URL("../docs/exemples/specification-mastermind.md", import.meta.url);
+
+function write(dir: string, rel: string, content: string): void {
+  mkdirSync(dirname(join(dir, rel)), { recursive: true });
+  writeFileSync(join(dir, rel), content);
+}
+
+const STEP_TESTS: PlanStep = {
+  id: "2a-tests-noyau", title: "t", kidLabel: "k", tier: "frontier", prompt: "écris les tests",
+  criteria: { analyze: true, tests: "compile", requireTestsUnder: "test/core/" }, lockTestsUnder: "test/core/", reviewTestsAgainstSpec: true,
+};
+const STEP_CORE: PlanStep = {
+  id: "2b-noyau", title: "t", kidLabel: "k", tier: "standard", prompt: "implémente",
+  criteria: { analyze: true, tests: "pass", coreCoverage: 100 },
+};
+const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
+
+async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }]) {
+  const runner = new FakeSandboxRunner(scenario);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "usine-projets-")), runner);
+  const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
+  await new ProjectInitializer(runner, "flutter").initialize(project);
+  const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
+  const bus = new ProgressBus();
+  const events: ProgressEvent[] = [];
+  bus.onProgress((e) => events.push(e));
+  const config = { ...TEST_CONFIG, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1 } };
+  const reviews: string[] = [];
+  const fabrication = new Fabrication(project, {
+    config, sbx, bus,
+    agent: new OpencodeAgent(sbx, config),
+    verifier: new SandboxVerifier(sbx, project.sourceGit, 1000),
+    guardian: new Guardian({ llm: fakeLlm(llmResponses) }),
+    testReviewer: { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [] }; } },
+    uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
+  });
+  return { runner, project, fabrication, events, reviews };
+}
+
+test("initialisation : gabarit appliqué, widget_test supprimé, fichiers et plateforme verrouillés", async () => {
+  const { project } = await setup({ agent: () => [], verify: () => verifyOutput({}) });
+  const meta = project.readMeta();
+  assert.ok(meta.completedSteps.includes("1-initialisation"));
+  assert.equal(existsSync(join(project.sourceDir, "test", "widget_test.dart")), false);
+  assert.match(readFileSync(join(project.sourceDir, "pubspec.yaml"), "utf8"), /name: mastermind_de_leo/);
+  assert.match(readFileSync(join(project.sourceDir, "lib/l10n/app_fr.arb"), "utf8"), /Mastermind de Léo/);
+  assert.ok("test/architecture_test.dart" in meta.lockedFiles);
+  assert.ok("lib/ui/theme/app_theme.dart" in meta.lockedFiles);
+  assert.ok("linux" in meta.lockedDirs);
+});
+
+test("étape réussie : quarantaine, vérification, relecture, fusion et verrouillage des tests", async () => {
+  const { project, fabrication, runner, reviews, events } = await setup({
+    agent: ({ dir }) => {
+      write(dir, "test/core/feedback_test.dart", "void main() {}\n");
+      write(dir, "lib/core/feedback.dart", "int computeFeedback() => throw UnimplementedError();\n");
+      return ['{"type":"tool_use","part":{"tool":"write","state":{"input":{"filePath":"lib/core/feedback.dart"}}}}', '{"type":"text","part":{"text":"Tests écrits."}}'];
+    },
+    verify: () => verifyOutput({ test: 1 }),
+  });
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+  const meta = project.readMeta();
+  assert.ok(meta.completedSteps.includes("2a-tests-noyau"));
+  assert.ok("test/core/feedback_test.dart" in meta.lockedFiles);
+  assert.deepEqual(reviews, ["test/core/feedback_test.dart"]);
+  assert.ok(existsSync(join(project.sourceDir, "lib/core/feedback.dart")), "fusion dans source/");
+  assert.equal(runner.removed.length, 2, "sandbox agent et sandbox de vérification supprimées");
+  assert.ok(events.some((e) => e.type === "agentActivity" && e.kidMessage === "J'écris les règles du jeu"));
+  const remotes = await new Git(new NodeCommandRunner(), project.sourceDir).git(["remote"]);
+  assert.deepEqual(remotes.split("\n").filter((r) => r.startsWith("sandbox-")), [], "aucun remote de sandbox ne reste");
+});
+
+test("un agent qui modifie un test verrouillé est refusé, puis réussit au second essai", async () => {
+  let call = 0;
+  const scenario: Scenario = {
+    agent: ({ dir }) => {
+      call++;
+      if (call === 1) {
+        write(dir, "test/core/feedback_test.dart", "void main() {}\n");
+        write(dir, "lib/core/feedback.dart", "int f() => 0;\n");
+      } else if (call === 2) {
+        write(dir, "test/core/feedback_test.dart", "// j'ai simplifié le test\nvoid main() {}\n");
+        write(dir, "lib/core/feedback.dart", "int f() => 1;\n");
+      } else {
+        write(dir, "lib/core/feedback.dart", "int f() => 2;\n");
+      }
+    },
+    verify: () => verifyOutput({ lcov: FULL_LCOV }),
+  };
+  const { project, fabrication, events } = await setup(scenario);
+  assert.equal((await fabrication.runStep(STEP_TESTS)).ok, true);
+  const outcome = await fabrication.runStep(STEP_CORE);
+  assert.equal(outcome.ok, true);
+  if (outcome.ok) assert.equal(outcome.attempts, 2);
+  const rejection = project.readJournal().find((e) => e.kind === "attemptRejected");
+  assert.match(String(rejection?.feedback), /lockedFileModified/);
+  assert.equal(rejection?.tier, "standard");
+  const second = project.readJournal().filter((e) => e.kind === "agentRun").at(-1);
+  assert.equal(second?.tier, "frontier", "escalade vers le frontier après un échec");
+  assert.ok(events.some((e) => e.type === "checkResult" && !e.ok));
+});
+
+test("dépendance ajoutée, texte refusé par le Gardien, couverture insuffisante : trois refus puis adulte", async () => {
+  let call = 0;
+  const { project, fabrication, events } = await setup({
+    agent: ({ dir }) => {
+      call++;
+      write(dir, "lib/core/feedback.dart", `int f() => ${call};\n`);
+      if (call === 1) writeFileSync(join(dir, "pubspec.yaml"), `${readFileSync(join(dir, "pubspec.yaml"), "utf8")}  http: ^1.0.0\n`);
+      if (call === 2) write(dir, "lib/l10n/app_fr.arb", JSON.stringify({ "@@locale": "fr", lose: "Tu es mort, du sang partout" }));
+    },
+    verify: () => verifyOutput({ lcov: "SF:lib/core/feedback.dart\nDA:1,1\nDA:2,0\nend_of_record" }),
+  });
+  const outcome = await fabrication.runPlan([STEP_CORE]);
+  assert.equal(outcome.ok, false);
+  const feedbacks = project.readJournal().filter((e) => e.kind === "attemptRejected").map((e) => String(e.feedback));
+  assert.match(feedbacks[0]!, /lockedFileModified] pubspec/);
+  assert.match(feedbacks[1]!, /Gardien/);
+  assert.match(feedbacks[2]!, /Couverture/);
+  assert.ok(events.some((e) => e.type === "needsAdult"));
+  assert.equal(project.readMeta().completedSteps.includes("2b-noyau"), false);
+});
+
+test("aucun hook git ne s'exécute sur l'hôte", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hooks-"));
+  const git = new Git(new NodeCommandRunner(), dir);
+  await git.init();
+  const marker = join(dir, "hook-execute");
+  write(dir, ".git/hooks/pre-commit", `#!/bin/sh\ntouch ${marker}\n`);
+  await new NodeCommandRunner().run("chmod", ["+x", join(dir, ".git/hooks/pre-commit")]);
+  write(dir, "a.txt", "a");
+  await git.commitAll("test");
+  assert.equal(existsSync(marker), false);
+});

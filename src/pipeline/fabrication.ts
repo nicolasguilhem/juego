@@ -1,0 +1,286 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import type { AgentEvent, CodingAgent } from "../agent/opencode.ts";
+import { hasExecutableCode } from "../checks/coverage.ts";
+import { listFiles, runStaticChecks } from "../checks/staticChecks.ts";
+import type { FactoryConfig, Tier } from "../config.ts";
+import type { Guardian } from "../guardrails/guardian.ts";
+import { CHECK_MESSAGES, type ProgressBus, kidMessageForAgentEvent } from "../progress/events.ts";
+import type { Sbx } from "../sandbox/sbx.ts";
+import { type Project, sha256 } from "../storage/projectStore.ts";
+import { type PlanStep, buildAgentsMd } from "./plan.ts";
+import type { TestReviewer } from "./testReviewer.ts";
+import type { Verifier } from "./verifier.ts";
+
+export interface FabricationDeps {
+  config: FactoryConfig;
+  sbx: Sbx;
+  agent: CodingAgent;
+  verifier: Verifier;
+  bus: ProgressBus;
+  guardian?: Guardian;
+  testReviewer?: TestReviewer;
+  /** Générateur de suffixes uniques (injecté pour des tests déterministes). */
+  uniqueId?: () => string;
+}
+
+export type StepOutcome =
+  | { ok: true; commit: string; attempts: number }
+  | { ok: false; attempts: number; report: string };
+
+export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; report: string };
+
+const QUARANTINE = "quarantaine";
+
+/**
+ * Orchestration d'une itération de fabrication. Pour chaque étape du plan :
+ * sandbox agent jetable → commits récupérés en quarantaine → contrôles
+ * statiques sur l'hôte → Gardien sur les textes du jeu → vérification dans une
+ * sandbox neuve → relecture des tests (si demandé) → fusion et verrouillage.
+ * L'agent dit « terminé » ; c'est l'usine qui décide si c'est vrai.
+ */
+export class Fabrication {
+  private readonly uniqueId: () => string;
+
+  constructor(
+    private readonly project: Project,
+    private readonly deps: FabricationDeps,
+  ) {
+    this.uniqueId = deps.uniqueId ?? (() => Math.random().toString(36).slice(2, 8));
+  }
+
+  async runPlan(plan: PlanStep[]): Promise<IterationOutcome> {
+    const done = new Set(this.project.readMeta().completedSteps);
+    const remaining = plan.filter((s) => !done.has(s.id));
+    for (const step of remaining) {
+      this.deps.bus.emitProgress({
+        type: "stepStarted",
+        stepId: step.id,
+        kidLabel: step.kidLabel,
+        index: plan.indexOf(step) + 1,
+        total: plan.length,
+      });
+      const outcome = await this.runStep(step);
+      if (!outcome.ok) {
+        this.project.journal({ kind: "stepFailed", step: step.id, attempts: outcome.attempts, report: outcome.report });
+        this.deps.bus.emitProgress({
+          type: "needsAdult",
+          kidMessage: "Je bloque sur une étape difficile. Appelle un adulte pour qu'il m'aide !",
+          report: outcome.report,
+        });
+        return { ok: false, failedStep: step.id, report: outcome.report };
+      }
+    }
+    return { ok: true };
+  }
+
+  async runStep(step: PlanStep): Promise<StepOutcome> {
+    const max = this.deps.config.pipeline.maxAttemptsPerStep;
+    let feedback = "";
+    const reports: string[] = [];
+    for (let attempt = 1; attempt <= max; attempt++) {
+      this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: max });
+      const tier = this.tierFor(step, attempt);
+      const result = await this.attempt(step, attempt, tier, feedback);
+      if (result.ok) {
+        this.deps.bus.emitProgress({ type: "stepCompleted", stepId: step.id });
+        return { ok: true, commit: result.commit, attempts: attempt };
+      }
+      feedback = result.feedback;
+      reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
+      this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
+      this.deps.bus.emitProgress({
+        type: "checkResult",
+        stepId: step.id,
+        ok: false,
+        kidMessage: CHECK_MESSAGES.rejected,
+        details: result.feedback.split("\n").slice(0, 20),
+      });
+    }
+    return { ok: false, attempts: max, report: reports.join("\n\n") };
+  }
+
+  /** Niveau de modèle : celui de l'étape, puis frontier après `escalateAfter` échecs. */
+  tierFor(step: PlanStep, attempt: number): Tier {
+    if (step.tier === "frontier") return "frontier";
+    return attempt > this.deps.config.pipeline.escalateAfter ? "frontier" : step.tier;
+  }
+
+  private async attempt(
+    step: PlanStep,
+    attempt: number,
+    tier: Tier,
+    feedback: string,
+  ): Promise<{ ok: true; commit: string } | { ok: false; feedback: string }> {
+    const { sbx, agent, bus } = this.deps;
+    const git = this.project.sourceGit;
+    const meta = this.project.readMeta();
+    const base = await git.head("main");
+    const id = this.uniqueId();
+    const agentBox = sandboxName(meta.slug, step.id, attempt, id, "a");
+    const verifyBox = sandboxName(meta.slug, step.id, attempt, id, "v");
+    const remote = sbx.remoteName(agentBox);
+    let worktree: string | undefined;
+
+    try {
+      // 1. Sandbox de l'agent, clonée depuis le dépôt du jeu.
+      await sbx.createAgentSandbox(agentBox, this.project.sourceDir);
+      await agent.prepare(agentBox, {
+        agentsMd: buildAgentsMd({
+          gameName: meta.name,
+          dartPackage: meta.dartPackage,
+          lockedPaths: [...Object.keys(meta.lockedFiles), ...Object.keys(meta.lockedDirs).map((d) => `${d}/`)],
+        }),
+        inputs: this.collectInputs(),
+      });
+      const prompt = feedback
+        ? `${step.prompt}\n\nTa tentative précédente a été refusée par les contrôles de l'usine. Corrige ces problèmes :\n${feedback}`
+        : step.prompt;
+      const run = await agent.run(agentBox, prompt, tier, (event) => this.relayAgentEvent(step.id, event));
+      this.project.journal({ kind: "agentRun", step: step.id, attempt, tier, exitCode: run.exitCode, tokens: run.tokens, summary: run.summary.slice(0, 2000) });
+      if (run.timedOut) return { ok: false, feedback: "L'agent a dépassé le temps maximal. Découpe le travail et va à l'essentiel." };
+
+      // 2. Commit dans la sandbox puis récupération en quarantaine.
+      await sbx.bash(
+        agentBox,
+        `git add -A && (git -c user.name="Atelier" -c user.email=atelier@sandbox commit -q -m "${step.id} (tentative ${attempt})" || true)`,
+      );
+      await this.journalBlockedNetwork(step.id);
+      await git.fetchInto(remote, "HEAD", QUARANTINE);
+      const candidate = await git.head(QUARANTINE);
+      if (candidate === base) return { ok: false, feedback: "Aucune modification n'a été produite." };
+      if (!(await git.isAncestor(base, candidate)))
+        return { ok: false, feedback: "L'historique git a été réécrit. Travaille uniquement par nouveaux commits." };
+
+      // 3. Contrôles statiques sur l'hôte, sans rien exécuter.
+      bus.emitProgress({ type: "checking", stepId: step.id, kidMessage: CHECK_MESSAGES.staticChecks });
+      const changed = await git.changedFiles(base, candidate);
+      worktree = await git.addWorktree(QUARANTINE);
+      const report = runStaticChecks({
+        dir: worktree,
+        dartPackage: meta.dartPackage,
+        lockedFiles: meta.lockedFiles,
+        lockedDirs: meta.lockedDirs,
+        changedFiles: changed,
+      });
+      if (report.violations.length > 0) {
+        return { ok: false, feedback: report.violations.map((v) => `- [${v.code}] ${v.path ?? ""} ${v.detail}`).join("\n") };
+      }
+      if (step.criteria.requireTestsUnder) {
+        const prefix = step.criteria.requireTestsUnder;
+        const tests = listFiles(join(worktree, prefix)).filter((f) => f.endsWith("_test.dart"));
+        if (tests.length === 0) return { ok: false, feedback: `Aucun fichier de test trouvé dans ${prefix}.` };
+      }
+
+      // 4. Gardien sur tous les textes du jeu (chaînes ARB).
+      if (this.deps.guardian && report.arbStrings.length > 0) {
+        bus.emitProgress({ type: "checking", stepId: step.id, kidMessage: CHECK_MESSAGES.guardian });
+        const problems = await this.deps.guardian.checkGameTexts(report.arbStrings);
+        const unavailable = problems.find((p) => p.verdict.decision === "unavailable");
+        if (unavailable) throw new GuardianUnavailableError(unavailable.verdict.error);
+        if (problems.length > 0)
+          return {
+            ok: false,
+            feedback: `Le Gardien demande de reformuler les textes du jeu (lib/l10n/app_fr.arb). Retire notamment tout prénom, nom, adresse, téléphone ou e-mail, y compris dans le titre de l'application.\n${problems.map((p) => `- ${p.key === "*" ? "ensemble des textes" : p.key} : ${p.verdict.category ?? "à reformuler"}${p.verdict.alternative ? ` ; proposition du Gardien : ${p.verdict.alternative}` : ""}`).join("\n")}`,
+          };
+      }
+
+      // 5. Vérification dans une sandbox neuve, sans LLM ni réseau.
+      bus.emitProgress({ type: "checking", stepId: step.id, kidMessage: CHECK_MESSAGES.verify });
+      const coreFiles = listFiles(join(worktree, "lib", "core"))
+        .filter((f) => f.endsWith(".dart"))
+        .filter((f) => hasExecutableCode(readFileSync(f, "utf8")))
+        .map((f) => toPosix(relative(worktree!, f)));
+      const verification = await this.deps.verifier.verify(QUARANTINE, step.criteria, coreFiles, verifyBox);
+      this.project.journal({
+        kind: "verification",
+        step: step.id,
+        attempt,
+        ok: verification.ok,
+        analyzeOk: verification.analyzeOk,
+        testsOk: verification.testsOk,
+        coverage: verification.coverage?.percent,
+      });
+      if (!verification.ok) return { ok: false, feedback: verification.failures.join("\n\n") };
+
+      // 6. Relecture des tests contre la spécification, avant verrouillage.
+      if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
+        const prefix = step.lockTestsUnder;
+        const newTests = changed
+          .filter((c) => c.path.startsWith(prefix) && c.status !== "D")
+          .map((c) => ({ path: c.path, content: readFileSync(join(worktree!, c.path), "utf8") }));
+        if (newTests.length > 0) {
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), newTests);
+          this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues });
+          if (!review.compliant)
+            return { ok: false, feedback: `Les tests ne correspondent pas à la spécification :\n${review.issues.map((i) => `- ${i}`).join("\n")}` };
+        }
+      }
+
+      // 7. Fusion en avance rapide, verrouillage, commit de la progression.
+      await git.fastForward("main", candidate);
+      this.lockAfterStep(step, worktree);
+      this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
+      await git.tag(`etape-${step.id}`);
+      this.project.journal({ kind: "stepMerged", step: step.id, attempt, commit: candidate });
+      bus.emitProgress({ type: "checkResult", stepId: step.id, ok: true, kidMessage: CHECK_MESSAGES.passed, details: [] });
+      return { ok: true, commit: candidate };
+    } finally {
+      await sbx.remove(agentBox).catch(() => undefined);
+      if (worktree) await git.removeWorktree(worktree).catch(() => undefined);
+      await git.deleteBranch(QUARANTINE).catch(() => undefined);
+      await git.removeRemote(remote).catch(() => undefined);
+    }
+  }
+
+  private lockAfterStep(step: PlanStep, worktree: string): void {
+    if (!step.lockTestsUnder) return;
+    const prefix = step.lockTestsUnder;
+    const locks: Record<string, string> = {};
+    for (const file of listFiles(join(worktree, prefix))) {
+      const rel = toPosix(relative(worktree, file));
+      locks[rel] = sha256(readFileSync(file));
+    }
+    this.project.updateMeta((m) => ({ ...m, lockedFiles: { ...m.lockedFiles, ...locks } }));
+    this.project.journal({ kind: "locked", step: step.id, files: Object.keys(locks) });
+  }
+
+  private collectInputs(): Record<string, string> {
+    const inputs: Record<string, string> = {};
+    const add = (name: string, path: string) => {
+      if (existsSync(path)) inputs[name] = readFileSync(path, "utf8");
+    };
+    add("architecture-technique.md", this.project.architecturePath);
+    add("specification.md", this.project.specificationPath);
+    add("design.md", this.project.designNotesPath);
+    add("design-tokens.json", this.project.designTokensPath);
+    return inputs;
+  }
+
+  private relayAgentEvent(stepId: string, event: AgentEvent): void {
+    const kidMessage = kidMessageForAgentEvent(event);
+    if (!kidMessage) return;
+    const technical = event.kind === "tool" ? `${event.tool} ${event.target ?? ""}` : event.kind === "error" ? event.message : "";
+    this.deps.bus.emitProgress({ type: "agentActivity", stepId, kidMessage, technical });
+  }
+
+  private async journalBlockedNetwork(stepId: string): Promise<void> {
+    const log = await this.deps.sbx.policyLog().catch(() => ({ allowed: [], blocked: [] }));
+    if (log.blocked.length > 0) this.project.journal({ kind: "networkBlocked", step: stepId, blocked: log.blocked.slice(0, 50) });
+  }
+}
+
+export class GuardianUnavailableError extends Error {
+  constructor(cause?: string) {
+    super(`Le Gardien est indisponible : l'usine se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
+  }
+}
+
+export function sandboxName(slug: string, stepId: string, attempt: number, id: string, role: "a" | "v"): string {
+  const safe = `usine-${slug}-${stepId}-${attempt}-${id}-${role}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  return safe.length <= 63 ? safe : `usine-${sha256(safe).slice(0, 20)}-${role}`;
+}
+
+function toPosix(p: string): string {
+  return p.split(sep).join("/");
+}

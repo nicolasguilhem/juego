@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L'usine à jeux</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1F2A44;
+    --ink-soft: #46536F;
+    --sky: #DDEFFC;
+    --paper: #FFFFFF;
+    --sun: #FFC93C;
+    --sun-deep: #8A5A00;
+    --teal: #0F7C7C;
+    --belt: #2E3A57;
+    --done: #138A4E;
+    --focus: #0F7C7C;
+    --radius-big: 22px;
+    --radius-small: 10px;
+    --font: ui-rounded, "SF Pro Rounded", "Nunito", "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #EAF1FF;
+      --ink-soft: #B9C5DE;
+      --sky: #14203A;
+      --paper: #1D2B4A;
+      --sun: #FFC93C;
+      --sun-deep: #FFD873;
+      --teal: #5CD0D0;
+      --belt: #0B1324;
+      --done: #57D68D;
+      --focus: #5CD0D0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    font-size: 1.125rem;
+    line-height: 1.5;
+    color: var(--ink);
+    background: var(--sky);
+  }
+  :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+  header { padding: 1.5rem clamp(1rem, 4vw, 3rem) 0.5rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+  h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.1; margin: 0; letter-spacing: -0.01em; }
+  label.project { display: flex; gap: 0.5rem; align-items: center; font-weight: 600; }
+  select { font: inherit; padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); min-height: 48px; }
+
+  /* Le tapis roulant : l'élément mémorable de la page. */
+  .belt-wrap { padding: 1rem clamp(1rem, 4vw, 3rem) 0; }
+  .belt { position: relative; list-style: none; margin: 0; padding: 0 0 2.25rem; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.5rem; }
+  .belt::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0.5rem; height: 1.25rem; border-radius: 999px;
+    background: repeating-linear-gradient(90deg, var(--belt) 0 18px, color-mix(in srgb, var(--belt) 70%, var(--sun)) 18px 22px);
+  }
+  body.working .belt::after { animation: roll 1.2s linear infinite; }
+  @keyframes roll { to { background-position: 44px 0; } }
+  .station { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; text-align: center; font-weight: 600; font-size: 0.95rem; color: var(--ink-soft); }
+  .machine { width: clamp(44px, 9vw, 72px); aspect-ratio: 1; border-radius: var(--radius-small); border: 3px solid var(--ink-soft); background: var(--paper); display: grid; place-items: center; font-size: 1.4rem; }
+  .station[data-status="done"] { color: var(--done); }
+  .station[data-status="done"] .machine { border-color: var(--done); }
+  .station[data-status="current"] { color: var(--ink); }
+  .station[data-status="current"] .machine { border-color: var(--sun-deep); background: var(--sun); color: #1F2A44; transform: translateY(-4px); }
+  .crate { position: absolute; bottom: 1.6rem; width: 28px; height: 22px; border-radius: 5px; background: var(--sun); border: 3px solid var(--sun-deep); transition: left 600ms cubic-bezier(.4,1.4,.6,1); }
+
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2rem); padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .station span.name { font-size: 0.8rem; } }
+  section { background: var(--paper); border-radius: var(--radius-big); padding: 1.25rem 1.5rem; }
+  h2 { font-size: 1.35rem; margin: 0 0 0.75rem; }
+  .now { font-size: clamp(1.3rem, 2.6vw, 1.7rem); font-weight: 700; margin: 0 0 1rem; max-width: 34ch; }
+  .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; max-height: 52vh; overflow: auto; }
+  .feed li { padding: 0.5rem 0.75rem; border-radius: var(--radius-small); background: var(--sky); max-width: 60ch; }
+  .feed li.success { background: color-mix(in srgb, var(--done) 18%, var(--paper)); }
+  .feed li.retry { background: color-mix(in srgb, var(--sun) 30%, var(--paper)); }
+  .feed .tech { display: none; font-size: 0.85rem; color: var(--ink-soft); margin-top: 0.2rem; overflow-wrap: anywhere; }
+  body.details .feed .tech { display: block; }
+  .progress { height: 14px; border-radius: 999px; background: var(--sky); overflow: hidden; margin: 0 0 1rem; }
+  .progress > div { height: 100%; width: 0; background: var(--teal); transition: width 400ms ease; }
+  .actions { display: flex; flex-direction: column; gap: 0.75rem; }
+  button { font: inherit; font-weight: 700; min-height: 56px; padding: 0.75rem 1.25rem; border-radius: 999px; border: 3px solid transparent; cursor: pointer; }
+  button.primary { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); font-size: 1.25rem; }
+  button.secondary { background: transparent; color: var(--ink); border-color: var(--ink-soft); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .adult { margin-top: 1rem; padding: 0.75rem 1rem; border-radius: var(--radius-small); border: 3px dashed var(--sun-deep); display: none; }
+  .adult.visible { display: block; }
+  .toggle { display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; min-height: 48px; font-size: 1rem; }
+  .toggle input { width: 24px; height: 24px; }
+  .empty { color: var(--ink-soft); }
+  @media (prefers-reduced-motion: reduce) {
+    body.working .belt::after { animation: none; }
+    .crate, .progress > div { transition: none; }
+    .station[data-status="current"] .machine { transform: none; }
+  }
+
+  .panel { display: none; } .panel.visible { display: block; }
+  .chat { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; max-height: 46vh; overflow: auto; }
+  .chat li { padding: 0.6rem 0.9rem; border-radius: 18px; max-width: 46ch; }
+  .chat li.factory { background: var(--sky); align-self: flex-start; border-bottom-left-radius: 4px; }
+  .chat li.kid { background: var(--sun); color: #1F2A44; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .quick { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .quick button { min-height: 48px; font-weight: 600; background: var(--paper); color: var(--ink); border: 2px solid var(--teal); border-radius: 999px; padding: 0.4rem 1rem; }
+  .composer { display: flex; gap: 0.5rem; }
+  .composer input, textarea, input[type=text] { flex: 1; font: inherit; min-height: 52px; padding: 0.6rem 0.9rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); width: 100%; }
+  textarea { min-height: 80px; resize: vertical; }
+  .sheet { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .sheet li { padding: 0.45rem 0.7rem; border-radius: var(--radius-small); border: 2px solid var(--sky); font-size: 1rem; }
+  .sheet li[data-status=confirmed] { border-color: var(--done); }
+  .sheet li strong { display: block; }
+  .card { display: grid; gap: 0.6rem; }
+  .card h3 { margin: 0; font-size: 1.6rem; }
+  .example { padding: 0.75rem; border-radius: var(--radius-small); background: var(--sky); }
+  .example .answer { display: none; font-weight: 700; margin-top: 0.4rem; }
+  .example.open .answer { display: block; }
+  .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+  .choices label { display: flex; gap: 0.4rem; align-items: center; min-height: 48px; padding: 0 0.8rem; border-radius: 999px; border: 2px solid var(--ink-soft); }
+  .choices input { width: 22px; height: 22px; }
+  iframe.mockups { width: 100%; height: 640px; border: 0; border-radius: var(--radius-small); background: #d9dde3; }
+  .smileys { display: flex; gap: 0.5rem; } .smileys label { font-size: 2rem; min-width: 56px; min-height: 56px; display: grid; place-items: center; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+  .smileys input { position: absolute; opacity: 0; } .smileys input:checked + span { outline: 4px solid var(--teal); border-radius: 50%; }
+  .smileys input:focus-visible + span { outline: 4px solid var(--focus); }
+  dialog { border: none; border-radius: var(--radius-big); padding: 1.5rem; max-width: 30rem; background: var(--paper); color: var(--ink); }
+  dialog::backdrop { background: rgba(10, 20, 40, 0.55); }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+  .error { color: #B3261E; font-weight: 700; } @media (prefers-color-scheme: dark) { .error { color: #FFB4A9; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>L'usine à jeux</h1>
+  <label class="project">Mon jeu
+    <select id="project"></select>
+  </label>
+</header>
+
+<div class="belt-wrap">
+  <ol class="belt" id="belt" aria-label="Les étapes de fabrication de ton jeu"></ol>
+</div>
+
+<main>
+  <section aria-labelledby="work-title">
+    <h2 id="work-title">Le chef d'atelier</h2>
+    <p class="now" id="now" aria-live="polite">Bienvenue à l'usine !</p>
+
+    <div class="panel" id="panel-new">
+      <p>Comment s'appelle ton nouveau jeu ? Tu pourras changer d'avis plus tard.</p>
+      <div class="composer"><input type="text" id="new-name" maxlength="40" aria-label="Nom de mon nouveau jeu"><button class="primary" id="new-create" type="button">Créer mon jeu</button></div>
+      <p class="error" id="new-error" role="alert"></p>
+    </div>
+
+    <div class="panel" id="panel-chat">
+      <ol class="chat" id="chat" aria-live="polite" aria-label="Discussion avec l'usine"></ol>
+      <div class="quick" id="quick"></div>
+      <div class="composer">
+        <input type="text" id="message" maxlength="1500" aria-label="Mon message">
+        <button class="primary" id="send" type="button">Envoyer</button>
+      </div>
+      <div class="row-actions"><button class="secondary" id="draft" type="button">J'ai fini, montre-moi !</button></div>
+      <p class="error" id="chat-error" role="alert"></p>
+    </div>
+
+    <div class="panel" id="panel-spec-gate">
+      <div class="card" id="kid-card"></div>
+      <div class="row-actions">
+        <button class="primary" type="button" data-gate="idee" data-approved="true">Oui, c'est mon jeu !</button>
+        <button class="secondary" type="button" data-gate="idee" data-approved="false">Pas tout à fait</button>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-design-gate">
+      <iframe class="mockups" id="mockups" title="Maquettes de mon jeu" sandbox="allow-scripts"></iframe>
+      <div class="row-actions">
+        <button class="primary" type="button" data-gate="style" data-approved="true">Oui, c'est comme ça que je l'imagine !</button>
+        <button class="secondary" type="button" data-gate="style" data-approved="false">Pas tout à fait</button>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-feed">
+      <div class="progress" role="progressbar" aria-label="Avancement de la fabrication" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
+      <ol class="feed" id="feed" aria-label="Ce que fait l'usine"></ol>
+    </div>
+
+    <div class="panel" id="panel-survey">
+      <fieldset style="border:0;padding:0"><legend>Tu as aimé jouer ?</legend>
+        <div class="smileys" id="smileys"></div>
+      </fieldset>
+      <label>Ce que j'ai adoré<textarea id="loved"></textarea></label>
+      <label>Ce qui m'a énervé ou n'a pas marché<textarea id="annoyed"></textarea></label>
+      <label>Ce que je voudrais ajouter<textarea id="wish"></textarea></label>
+      <label>Quelque chose a bugué ? Qu'est-ce que tu faisais ?<textarea id="bug"></textarea></label>
+      <div class="row-actions"><button class="primary" id="survey-send" type="button">Envoyer mes idées</button></div>
+      <div id="proposals"></div>
+      <p class="error" id="survey-error" role="alert"></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="side-title">
+    <h2 id="side-title">Mon jeu</h2>
+    <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
+    <div class="actions" id="actions">
+      <button class="primary" id="build" type="button">Fabriquer mon jeu</button>
+      <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
+      <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
+      <button class="secondary" id="new" type="button">Inventer un nouveau jeu</button>
+    </div>
+    <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">L'usine a besoin d'aide pour continuer.</p></div>
+    <label class="toggle"><input type="checkbox" id="details"> Voir les détails techniques</label>
+  </section>
+</main>
+
+<dialog id="adult-dialog" aria-labelledby="adult-title">
+  <h2 id="adult-title">Appelle un adulte</h2>
+  <p>C'est le moment de montrer ton travail à un adulte, pour regarder ensemble avant de décider.</p>
+  <div class="row-actions"><button class="primary" id="adult-yes" type="button">Un adulte est là</button><button class="secondary" id="adult-no" type="button">Je continue tout seul</button></div>
+</dialog>
+
+<dialog id="reason-dialog" aria-labelledby="reason-title">
+  <h2 id="reason-title">Qu'est-ce qui ne va pas ?</h2>
+  <div class="choices" id="reasons"></div>
+  <label>Tu peux m'en dire plus (si tu veux)<textarea id="reason-detail" maxlength="500"></textarea></label>
+  <div class="row-actions"><button class="primary" id="reason-send" type="button">C'est ça</button><button class="secondary" id="reason-cancel" type="button">Annuler</button></div>
+</dialog>
+
+<script>
+  const TOKEN = "__TOKEN__";
+  const ICONS = ["💡", "👍", "🎨", "👍", "🔧", "🎮"];
+  const SLOT_LABELS = {
+    idea: "Mon idée", goal: "Le but", turn: "Comment on joue", win: "Je gagne si…", lose: "Je perds si…", modes: "Les façons de jouer",
+    levels: "Les niveaux", hidden: "Le secret", board: "Le plateau", examples: "Des exemples",
+    gameName: "Le nom du jeu", mood: "L'ambiance", color: "La couleur", buttons: "Les boutons", animations: "Les animations", icon: "L'icône", mascot: "La mascotte",
+  };
+  const $ = (id) => document.getElementById(id);
+  let stations = [], projects = [], snapshot = null, adultPresent = false, pendingGate = null, creating = false;
+
+  const currentSlug = () => $("project").value;
+  const currentProject = () => projects.find((p) => p.slug === currentSlug());
+
+  async function api(path, body) {
+    const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Usine-Token": TOKEN }, body: JSON.stringify(body) });
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+    if (!res.ok) throw new Error((data && data.error) || data || "Erreur");
+    return data;
+  }
+
+  function show(panel) {
+    for (const id of ["panel-new", "panel-chat", "panel-spec-gate", "panel-design-gate", "panel-feed", "panel-survey"]) $(id).classList.toggle("visible", id === panel);
+  }
+
+  function renderBelt(project) {
+    const belt = $("belt");
+    belt.innerHTML = "";
+    const currentIndex = project ? stations.findIndex((s) => s.id === project.station) : -1;
+    stations.forEach((s, i) => {
+      const li = document.createElement("li");
+      li.className = "station";
+      li.dataset.status = i < currentIndex ? "done" : i === currentIndex ? "current" : "todo";
+      li.setAttribute("aria-label", `${s.label}, ${i < currentIndex ? "terminée" : i === currentIndex ? "en cours" : "à venir"}`);
+      if (i === currentIndex) li.setAttribute("aria-current", "step");
+      li.innerHTML = `<span class="machine" aria-hidden="true">${ICONS[i] ?? "⚙️"}</span><span class="name"></span>`;
+      li.querySelector(".name").textContent = s.label;
+      belt.appendChild(li);
+    });
+    const crate = document.createElement("span");
+    crate.className = "crate";
+    crate.setAttribute("aria-hidden", "true");
+    crate.style.left = `calc(${currentIndex < 0 ? 0 : ((currentIndex + 0.5) / stations.length) * 100}% - 14px)`;
+    belt.appendChild(crate);
+  }
+
+  function renderChat(entries) {
+    const chat = $("chat");
+    chat.innerHTML = "";
+    for (const e of entries) {
+      const li = document.createElement("li");
+      li.className = e.from;
+      li.textContent = e.from === "kid" && e.blocked ? "🔒 (message mis de côté)" : e.text;
+      chat.appendChild(li);
+    }
+    const last = entries.filter((e) => e.from === "factory").at(-1);
+    renderQuick(last && last.quickReplies ? last.quickReplies : []);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function renderQuick(replies) {
+    const quick = $("quick");
+    quick.innerHTML = "";
+    for (const r of replies) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = r;
+      b.addEventListener("click", () => sendMessage(r));
+      quick.appendChild(b);
+    }
+  }
+
+  function renderSheet(phase) {
+    const sheet = $("sheet");
+    sheet.innerHTML = "";
+    const source = snapshot && snapshot.sheet ? snapshot.sheet : null;
+    if (!source) return;
+    for (const [id, slot] of Object.entries(source.slots)) {
+      const li = document.createElement("li");
+      li.dataset.status = slot.status;
+      li.innerHTML = "<strong></strong><span></span>";
+      li.querySelector("strong").textContent = `${slot.status === "confirmed" ? "✓ " : ""}${SLOT_LABELS[id] ?? id}`;
+      li.querySelector("span").textContent = slot.value || "…";
+      sheet.appendChild(li);
+    }
+  }
+
+  function renderCard(card) {
+    const el = $("kid-card");
+    el.innerHTML = "";
+    if (!card) return;
+    const add = (tag, text) => { const n = document.createElement(tag); n.textContent = text; el.appendChild(n); return n; };
+    add("h3", card.title);
+    add("p", `🎯 ${card.goal}`);
+    const ul = document.createElement("ul");
+    for (const step of card.howToPlay) { const li = document.createElement("li"); li.textContent = step; ul.appendChild(li); }
+    add("p", "Comment on joue :"); el.appendChild(ul);
+    add("p", `🏆 Tu gagnes si ${card.win}`);
+    add("p", `😕 Tu perds si ${card.lose}`);
+    add("p", `Les niveaux : ${card.levels.join(", ")}`);
+    add("p", "Devine ce qui se passe, puis touche l'exemple pour vérifier :");
+    for (const ex of card.examples) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "example secondary"; b.setAttribute("aria-expanded", "false");
+      b.innerHTML = "<span></span><span class='answer'></span>";
+      b.children[0].textContent = ex.question; b.children[1].textContent = ex.answer;
+      b.addEventListener("click", () => { b.classList.toggle("open"); b.setAttribute("aria-expanded", String(b.classList.contains("open"))); });
+      el.appendChild(b);
+    }
+  }
+
+  function renderSurvey() {
+    const smileys = $("smileys");
+    if (smileys.children.length === 0) {
+      ["😞", "🙁", "😐", "🙂", "🤩"].forEach((face, i) => {
+        const label = document.createElement("label");
+        label.innerHTML = `<input type="radio" name="smiley" value="${i + 1}" aria-label="${["pas du tout", "un peu", "moyen", "bien", "adoré"][i]}"><span aria-hidden="true">${face}</span>`;
+        smileys.appendChild(label);
+      });
+    }
+    const box = $("proposals");
+    box.innerHTML = "";
+    if (snapshot && snapshot.proposals.length > 0) {
+      const p = document.createElement("p"); p.textContent = "Voici ce que je te propose. Coche ce que tu veux :"; box.appendChild(p);
+      const choices = document.createElement("div"); choices.className = "choices";
+      for (const prop of snapshot.proposals) {
+        const label = document.createElement("label");
+        label.innerHTML = `<input type="checkbox" value="${prop.id}"><span></span>`;
+        label.querySelector("span").textContent = prop.kidText;
+        choices.appendChild(label);
+      }
+      box.appendChild(choices);
+      const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
+      b.addEventListener("click", chooseProposals);
+      box.appendChild(b);
+    }
+  }
+
+  function renderActions(project) {
+    const phase = project ? project.phase : null;
+    const busy = project && project.running;
+    $("build").hidden = phase !== "implementing";
+    $("build").disabled = busy;
+    $("play").hidden = !["playtest", "feedback", "done"].includes(phase);
+    $("play").disabled = busy;
+    $("finish").hidden = phase !== "feedback";
+    document.body.classList.toggle("working", Boolean(busy));
+  }
+
+  const NOW = {
+    specInterview: "Raconte-moi le jeu que tu veux inventer !",
+    specGate: "Voici la carte d'identité de ton jeu. C'est bien ça ?",
+    designInterview: "Choisissons le style de ton jeu !",
+    designGate: "Voici à quoi ton jeu va ressembler. Ça te plaît ?",
+    implementing: "Tout est prêt pour fabriquer ton jeu !",
+    needsAdult: "L'usine a besoin d'un adulte pour continuer.",
+    playtest: "Ton jeu est prêt ! Joue avec, puis dis-moi ce que tu en penses.",
+    feedback: "Alors, ton jeu t'a plu ?",
+    done: "Bravo, ton jeu est terminé ! 🎉",
+  };
+
+  async function refresh() {
+    const data = await api("/api/projets");
+    stations = data.stations; projects = data.projects;
+    const select = $("project");
+    const previous = select.value;
+    select.innerHTML = "";
+    for (const p of projects) { const o = document.createElement("option"); o.value = p.slug; o.textContent = p.name; select.appendChild(o); }
+    if (previous && projects.some((p) => p.slug === previous)) select.value = previous;
+    const project = currentProject();
+    renderBelt(project);
+    renderActions(project);
+    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à l'usine ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
+    snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
+    const phase = snapshot.meta.state.phase;
+    $("now").textContent = NOW[phase] ?? "";
+    if (phase === "specInterview" || phase === "designInterview") {
+            renderChat(phase === "specInterview" ? snapshot.specChat : snapshot.designChat);
+      if ((phase === "specInterview" ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(phase === "specInterview" ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
+      show("panel-chat");
+    } else if (phase === "specGate") { renderCard(snapshot.card); show("panel-spec-gate"); }
+    else if (phase === "designGate") { $("mockups").src = `/api/projets/${encodeURIComponent(project.slug)}/maquettes`; show("panel-design-gate"); }
+    else if (phase === "feedback") { renderSurvey(); show("panel-survey"); }
+    else show("panel-feed");
+    snapshot.sheet = sheetFor(phase);
+    renderSheet(phase);
+  }
+
+  function sheetFor(phase) {
+    return ["designInterview", "designGate"].includes(phase) ? snapshot.designSheet : snapshot.specSheet;
+  }
+
+  async function sendMessage(text) {
+    const project = currentProject();
+    if (!project || !text.trim()) return;
+    $("chat-error").textContent = "";
+    $("message").value = "";
+    const phase = snapshot.meta.state.phase;
+    const chat = $("chat");
+    const li = document.createElement("li"); li.className = "kid"; li.textContent = text; chat.appendChild(li);
+    const thinking = document.createElement("li"); thinking.className = "factory"; thinking.textContent = "…"; chat.appendChild(thinking);
+    chat.scrollTop = chat.scrollHeight;
+    try {
+      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text });
+      if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
+      await refresh();
+    } catch (e) { thinking.remove(); $("chat-error").textContent = e.message; }
+  }
+
+  async function draft() {
+    const project = currentProject();
+    const phase = snapshot.meta.state.phase;
+    $("chat-error").textContent = "";
+    $("now").textContent = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu…";
+    document.body.classList.add("working");
+    try {
+      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
+      if (!result.ok) $("chat-error").textContent = result.issues[0] ?? "Il manque encore quelque chose.";
+    } catch (e) { $("chat-error").textContent = e.message; }
+    document.body.classList.remove("working");
+    refresh();
+  }
+
+  function askAdultThen(callback) {
+    const dialog = $("adult-dialog");
+    $("adult-yes").onclick = () => { adultPresent = true; dialog.close(); callback(); };
+    $("adult-no").onclick = () => { adultPresent = false; dialog.close(); callback(); };
+    dialog.showModal();
+  }
+
+  function onGate(gate, approved) {
+    if (approved) return askAdultThen(() => sendGate(gate, { approved: true }));
+    const reasons = gate === "idee" ? snapshot.specReasons : snapshot.designReasons;
+    const box = $("reasons");
+    box.innerHTML = "";
+    for (const [id, r] of Object.entries(reasons)) {
+      const label = document.createElement("label");
+      label.innerHTML = `<input type="radio" name="reason" value="${id}"><span></span>`;
+      label.querySelector("span").textContent = r.label;
+      box.appendChild(label);
+    }
+    pendingGate = gate;
+    $("reason-dialog").showModal();
+  }
+
+  async function sendGate(gate, decision) {
+    try { await api(`/api/projets/${encodeURIComponent(currentSlug())}/${gate}/porte`, { ...decision, adultPresent }); }
+    catch (e) { alert(e.message); }
+    refresh();
+  }
+
+  async function sendSurvey() {
+    const smiley = Number(document.querySelector("input[name=smiley]:checked")?.value ?? 0);
+    if (!smiley) { $("survey-error").textContent = "Choisis d'abord un smiley !"; return; }
+    $("survey-error").textContent = "";
+    $("now").textContent = "Je lis tes idées…";
+    try {
+      const result = await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/sondage`, { survey: { smiley, loved: $("loved").value, annoyed: $("annoyed").value, wish: $("wish").value, bug: $("bug").value } });
+      if (result.kidMessage) $("survey-error").textContent = result.kidMessage;
+      if (result.ideasForLater && result.ideasForLater.length) $("now").textContent = "J'ai rangé certaines idées dans ta boîte à idées pour plus tard !";
+    } catch (e) { $("survey-error").textContent = e.message; }
+    refresh();
+  }
+
+  function chooseProposals() {
+    const ids = [...document.querySelectorAll("#proposals input:checked")].map((i) => i.value);
+    if (ids.length === 0) { $("survey-error").textContent = "Coche au moins une idée."; return; }
+    askAdultThen(async () => {
+      $("now").textContent = "J'ajoute tes idées à la fiche de ton jeu…";
+      try {
+        const result = await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/choix`, { ids, adultPresent });
+        if (!result.ok) $("survey-error").textContent = result.issues[0];
+      } catch (e) { $("survey-error").textContent = e.message; }
+      refresh();
+    });
+  }
+
+  function addFeed(text, tech, kind) {
+    const li = document.createElement("li");
+    if (kind) li.className = kind;
+    li.textContent = text;
+    if (tech) { const t = document.createElement("div"); t.className = "tech"; t.textContent = tech; li.appendChild(t); }
+    $("feed").appendChild(li);
+    $("feed").scrollTop = $("feed").scrollHeight;
+  }
+
+  function onEvent(e) {
+    switch (e.type) {
+      case "stepStarted": $("now").textContent = e.kidLabel; $("bar").style.width = Math.round(((e.index - 1) / e.total) * 100) + "%"; addFeed(`Étape ${e.index} sur ${e.total} : ${e.kidLabel}`); break;
+      case "attempt": if (e.attempt > 1) addFeed(`Nouvel essai (${e.attempt} sur ${e.maxAttempts})`, "", "retry"); break;
+      case "agentActivity": addFeed(e.kidMessage, e.technical); break;
+      case "checking": addFeed(e.kidMessage + "…"); break;
+      case "checkResult": addFeed(e.kidMessage, e.details.join("\n"), e.ok ? "success" : "retry"); break;
+      case "building": case "info": $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
+      case "buildReady": $("bar").style.width = "100%"; addFeed("Ton jeu est prêt !", e.path, "success"); refresh(); break;
+      case "needsAdult": $("adult").classList.add("visible"); $("adult-text").textContent = e.kidMessage; addFeed(e.kidMessage, e.report, "retry"); refresh(); break;
+      case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); refresh(); break;
+    }
+  }
+
+  $("send").addEventListener("click", () => sendMessage($("message").value));
+  $("message").addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendMessage($("message").value); });
+  $("draft").addEventListener("click", draft);
+  document.querySelectorAll("[data-gate]").forEach((b) => b.addEventListener("click", () => onGate(b.dataset.gate, b.dataset.approved === "true")));
+  $("reason-send").addEventListener("click", () => {
+    const reason = document.querySelector("input[name=reason]:checked")?.value ?? "other";
+    const detail = $("reason-detail").value;
+    $("reason-dialog").close();
+    askAdultThen(() => sendGate(pendingGate, { approved: false, reason, detail }));
+  });
+  $("reason-cancel").addEventListener("click", () => $("reason-dialog").close());
+  $("survey-send").addEventListener("click", sendSurvey);
+  $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
+  $("play").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/jouer`, {}); refresh(); });
+  $("finish").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
+  $("new").addEventListener("click", () => { creating = true; refresh(); });
+  $("new-create").addEventListener("click", async () => {
+    $("new-error").textContent = "";
+    try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
+    catch (e) { $("new-error").textContent = e.message; }
+  });
+  $("project").addEventListener("change", () => { creating = false; refresh(); });
+  $("details").addEventListener("change", (ev) => document.body.classList.toggle("details", ev.target.checked));
+
+  new EventSource("/api/evenements").onmessage = (msg) => onEvent(JSON.parse(msg.data));
+  refresh();
+  setInterval(() => { if (!document.querySelector("dialog[open]") && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") refresh(); }, 15000);
+</script>
+</body>
+</html>

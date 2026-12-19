@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Guardian } from "../src/guardrails/guardian.ts";
+import { NodeCommandRunner } from "../src/process/runner.ts";
+import { ProjectStore } from "../src/storage/projectStore.ts";
+import { checkContrast } from "../src/template/designTokens.ts";
+import { isComplete } from "../src/workshops/common.ts";
+import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
+import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
+import { lintSpecification } from "../src/workshops/specLinter.ts";
+import { SPEC_SLOTS, SpecWorkshop } from "../src/workshops/specWorkshop.ts";
+import { fakeLlm } from "./helpers/fakeLlm.ts";
+
+const ARCH = new URL("../docs/exemples/architecture-technique.md", import.meta.url).pathname;
+const SPEC = new URL("../docs/exemples/specification-mastermind.md", import.meta.url).pathname;
+const MASTERMIND = readFileSync(SPEC, "utf8");
+
+async function newProject(withSpec = false) {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "ateliers-")), new NodeCommandRunner());
+  return store.create({ name: "Mon jeu", architecturePath: ARCH, specificationPath: withSpec ? SPEC : undefined, hostPlatform: "linux" });
+}
+
+test("linter : la spec Mastermind n'échoue que sur ses décisions ouvertes", () => {
+  assert.deepEqual(lintSpecification(MASTERMIND).map((i) => i.code), ["openDecisions"]);
+  const resolved = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  assert.deepEqual(lintSpecification(resolved), []);
+});
+
+test("linter : sections, quit, sons, couleurs hors palette", () => {
+  const codes = lintSpecification("## 1. Règles du jeu\nOn entend des sons. Couleur #123456.\n").map((i) => i.code);
+  assert.ok(codes.includes("missingSection:stateMachine"));
+  assert.ok(codes.includes("forbiddenTerm"));
+  assert.ok(codes.includes("colorOutsidePalette"));
+  const noQuit = MASTERMIND.replace(/\| tout état \| `quit\(\)` \| retour au menu \|/, "").replace(/quit/g, "sortir");
+  assert.ok(lintSpecification(noQuit).some((i) => i.code === "quitTransition"));
+});
+
+test("entretien : message bloqué par le Gardien sans appel LLM, puis tour normal qui met à jour la fiche", async () => {
+  const project = await newProject();
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { decision: "accept" },
+    { reply: "Super ! Tu veux jouer seul ou à deux ?", quickReplies: ["Seul", "À deux"], slotUpdates: [{ slot: "idea", value: "un jeu de code secret avec des couleurs", status: "proposed" }, { slot: "inconnu", value: "x", status: "confirmed" }], ideaForLater: "des sons quand on gagne" },
+    { decision: "accept" },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+
+  const blocked = await workshop.message("un jeu où on doit tuer tout le monde");
+  assert.equal(blocked.guardian?.decision, "refuse");
+  assert.equal(calls.length, 0, "aucun LLM n'a vu le message refusé");
+
+  const turn = await workshop.message("je veux deviner un code de couleurs avec des sons");
+  assert.equal(turn.reply, "Super ! Tu veux jouer seul ou à deux ?");
+  assert.equal(turn.sheet.slots.idea?.status, "proposed");
+  assert.equal(turn.sheet.slots.inconnu, undefined, "case inconnue ignorée");
+  assert.equal(turn.complete, false);
+  assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /des sons quand on gagne/);
+  const history = workshop.files.readHistory(0);
+  assert.equal(history.filter((h) => h.blocked).length, 1);
+});
+
+test("rédaction : le linter refuse une version, la suivante passe oracle, conformité et Gardien", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([
+    { markdown: MASTERMIND },
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: true, issues: [] },
+    { decision: "accept" },
+  ]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+  assert.equal(isComplete(sheet, SPEC_SLOTS), true);
+  const result = await workshop.draft();
+  assert.equal(result.ok, true);
+  assert.equal(readFileSync(project.specificationPath, "utf8"), good);
+  assert.ok(project.readJournal().some((e) => e.kind === "specRejected"));
+});
+
+test("rédaction : un exemple mal calculé est renvoyé au Rédacteur", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([{ markdown: good }, { examples: [{ id: "8", expectedInSpec: "2/1", recomputed: "1/2", matches: false }] }]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const result = await workshop.draft(1);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.issues[0]!, /exemple 8/);
+});
+
+test("style : toutes les couleurs proposées respectent le contraste AA dans les deux thèmes", () => {
+  for (const color of Object.keys(INTERFACE_COLORS)) {
+    const tokens = tokensFromChoices({ mood: "espace", color, buttons: "pill", animations: "calm" });
+    assert.deepEqual(checkContrast(tokens), [], color);
+  }
+  assert.equal(tokensFromChoices({ mood: "?", color: "inconnue", buttons: "?", animations: "lively" }).buttonShape, "rounded");
+});
+
+test("maquettes : formes accessibles, nom échappé, cibles de 48 px", () => {
+  const html = renderMockups({ tokens: tokensFromChoices({ mood: "océan", color: "ocean", buttons: "rounded", animations: "calm" }), gameName: "<Super> jeu" });
+  assert.match(html, /aria-label="orange, cercle"/);
+  assert.match(html, /&lt;Super&gt; jeu/);
+  assert.match(html, /min-height:48px/);
+  assert.doesNotMatch(html, /<img|https?:\/\//);
+});
+
+test("style : la rédaction produit jetons, design.md et maquettes", async () => {
+  const project = await newProject(true);
+  const llm = fakeLlm([{ markdown: "# Design\n\nAmbiance spatiale, boutons très arrondis, plateau centré sur un fond étoilé dessiné." }, { decision: "accept" }]);
+  const design = new DesignWorkshop({ project, llm, guardian: new Guardian({ llm }) });
+  const sheet = design.files.readSheet(DESIGN_SLOTS);
+  Object.assign(sheet.slots, { gameName: { value: "Code Galaxie", status: "confirmed" }, mood: { value: "espace", status: "confirmed" }, color: { value: "magic", status: "confirmed" }, buttons: { value: "pill", status: "confirmed" }, animations: { value: "lively", status: "confirmed" }, icon: { value: "étoile bleue", status: "confirmed" } });
+  design.files.writeSheet(sheet);
+  const result = await design.draft();
+  assert.equal(result.ok, true);
+  assert.equal(JSON.parse(readFileSync(project.designTokensPath, "utf8")).light.primary, "#6B3FA0");
+  assert.ok(existsSync(design.mockupPath));
+  assert.match(readFileSync(design.mockupPath, "utf8"), /Code Galaxie/);
+});
+
+test("retours : les idées impossibles vont dans la boîte à idées, les autres deviennent des propositions", async () => {
+  const project = await newProject(true);
+  const llm = fakeLlm([
+    { decision: "accept" }, { decision: "accept" },
+    { proposals: [{ kind: "rule", kidText: "Ajouter un niveau très difficile", change: "Préréglage Expert : longueur 6, 8 couleurs" }, { kind: "outOfScope", kidText: "Jouer en ligne avec tes copains", change: "-" }] },
+    { decision: "accept" },
+  ]);
+  const guardian = new Guardian({ llm });
+  const feedback = new FeedbackWorkshop({ project, llm, guardian, design: new DesignWorkshop({ project, llm, guardian }) });
+  const result = await feedback.submit({ smiley: 5, loved: "les couleurs", wish: "un niveau plus dur et jouer en ligne" });
+  assert.equal(result.proposals.length, 1);
+  assert.equal(result.proposals[0]?.id, "p1");
+  assert.deepEqual(result.ideasForLater, ["Jouer en ligne avec tes copains"]);
+  assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /en ligne/);
+});

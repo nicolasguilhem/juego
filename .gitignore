@@ -1,0 +1,13 @@
+node_modules/
+*.log
+.DS_Store
+coverage/
+# Configuration locale : contient des choix propres à la machine (jamais de clé en clair).
+config.json
+.env
+.env.*
+.claude/settings.local.json
+dist/
+*.tsbuildinfo
+.idea/
+.vscode/

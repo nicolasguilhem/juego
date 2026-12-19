@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "mood": "neutre",
+  "buttonShape": "rounded",
+  "radius": 16,
+  "spacing": 8,
+  "animationMs": 200,
+  "light": {
+    "primary": "#0072B2",
+    "onPrimary": "#FFFFFF",
+    "surface": "#FAFAF7",
+    "onSurface": "#1C1B1F"
+  },
+  "dark": {
+    "primary": "#56B4E9",
+    "onPrimary": "#0B1A26",
+    "surface": "#121417",
+    "onSurface": "#ECECEC"
+  }
+}

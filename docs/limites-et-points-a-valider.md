@@ -1,0 +1,57 @@
+# Limites et points à valider
+
+Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0.55.0, Flutter 3.50.3 (Dart 3.14.3), OpenCode v2.5.1, hôte Linux (WSL2). Les points validés sont listés en premier ; ne restent ouverts que ceux qui exigent un vrai fournisseur LLM ou de vrais enfants.
+
+## Validé
+
+### Docker Sandboxes
+
+- Options `sbx create --clone --skills=off --no-progress --kit`, `sbx exec --no-progress`, `sbx version`, `sbx diagnose --format json`, `sbx policy log --format json` : toutes acceptées. `sbx secret set-custom --host --env --value-stdin` existe aussi.
+- Remote ajouté au dépôt source : `sandbox-<nom>`. `git fetch sandbox-<nom> HEAD` récupère les commits de l'agent.
+- Répertoire de travail de `sbx exec` : la racine du dépôt cloné, au même chemin que sur l'hôte ; le préambule `git rev-parse` de `Sbx.bash` reste inoffensif.
+- Portée réseau : la politique globale par défaut de `sbx` est « balanced » (près de 200 hôtes autorisés, dont `registry.npmjs.org` et `api.openai.com`) et **non** « deny-all ». Corrections :
+  - la sandbox de vérification est créée avec `--deny-network '**'` (refus local, prioritaire sur toute autorisation globale) : plus aucun accès réseau, vérifié (HTTP 403) ;
+  - `usine diagnostic` signale désormais une politique globale qui n'est pas `deny-all` : la sandbox de l'agent peut alors joindre d'autres sites que le fournisseur LLM. Pour un confinement strict : `sbx policy reset` puis `sbx policy init deny-all`, avant `usine installer`.
+- Secrets : un secret `set-custom` global n'est injecté que sur les requêtes vers son hôte ; la sandbox de vérification ne peut plus joindre ce fournisseur.
+
+### Kit Flutter
+
+- Le kit se construit (`sbx kit validate`) : SDK 3.50.3, `pub get`, `flutter analyze` et `flutter test` à l'amorçage.
+- Charges de travail `opencode` et `shell` : glibc 2.41, git 2.47, bash 5.2 présents ; `bash -lc` charge `/etc/profile.d` ; les liens `/usr/local/bin` fonctionnent aussi.
+- Défaut corrigé : git refusait `/opt/flutter` (« dubious ownership ») pour l'utilisateur `agent` ; le kit installe désormais `/etc/gitconfig` avec `safe.directory = *`.
+- `flutter pub get --offline`, `flutter analyze --no-pub` et `flutter test --no-pub` passent hors ligne sur un projet complet (gabarit + thème généré) : aucun avertissement.
+
+### Gabarit Flutter
+
+- Défaut corrigé : sur Flutter 3.50, `package:flutter/material.dart` est obsolète et `flutter analyze` échouait. Le gabarit et le thème généré importent `package:material_ui/material_ui.dart`, déclaré dans le `pubspec.yaml` (`material_ui: ^1.14.0`) et ajouté aux paquets autorisés des contrôles statiques.
+- Compilation avec `flutter_riverpod ^3.0.0` (résolu en 3.5.0) et `flutter_lints ^6.0.0` : OK. La localisation est générée dans `lib/l10n/`.
+
+- `usine diagnostic` contrôle la chaîne de compilation de l'hôte (clang, CMake, ninja, pkg-config, GTK 3 sous Linux ; Xcode sous macOS) ; Windows n'est pas contrôlé.
+- La phase « retours » est accessible en CLI (`usine retours`), en plus de l'interface.
+
+### OpenCode
+
+- Configuration utilisateur dans `~/.config/opencode/` et `AGENTS.md` global : emplacements confirmés. L'écriture de l'usine remplace le `opencode.json` de la sandbox, qui déclarait une passerelle MCP ; la configuration de l'usine impose `mcp: {}`.
+- La configuration générée (schéma V1 `provider`/`npm`/`options`) est lue par OpenCode 2.5.1, qui la migre en V2 : modèles, permissions et clé `{env:…}` repris, `opencode models` liste les modèles.
+- Options `run --format json --auto -m` confirmées ; types d'événements `step_start`, `text`, `tool_use`, `step_finish`, `error` conformes à `parseOpencodeLine`.
+
+### Essai réel de bout en bout (Mastermind, fournisseur Azure OpenAI)
+
+- Chaîne complète validée avec `gpt-5.4-nano` (léger), `gpt-5.6-luna` (standard) et `gpt-5.6-terra` (frontier) : `installer`, `creer`, `fabriquer`. Les 8 étapes sont passées, fusionnées et verrouillées ; couverture de `lib/core` à 100 %, `flutter analyze` propre, vérification en sandbox sans réseau.
+- OpenCode : le connecteur `@ai-sdk/openai-compatible` s'installe au premier lancement (registre npm ouvert), l'agent lit les entrants, les événements `--format json` alimentent bien l'avancement. Ses requêtes vers `169.254.169.254` (métadonnées cloud) sont bloquées et consignées sans conséquence.
+- Défauts trouvés par cet essai et corrigés :
+  - le shell de l'agent n'est pas un shell de connexion : `PUB_CACHE` était vide et `pub get --offline` échouait ; `/usr/local/bin/flutter` et `dart` sont désormais des scripts qui le définissent ;
+  - un fichier de `lib/core` ne contenant que des `enum` n'apparaît pas dans lcov et était jugé « jamais chargé » malgré 100 % : ignoré s'il n'a pas de code exécutable ;
+  - le retour du Gardien à l'agent est maintenant explicite (reformuler les textes, retirer tout prénom, y compris dans le titre) ; la cause technique d'une indisponibilité du Gardien figure dans le message de pause ;
+  - `usine diagnostic` ne traite plus un contrôle `skip` ou une nouvelle version de `sbx` comme une panne.
+- Assemblage hôte et lancement validés (Linux, WSL2 avec WSLg) : `flutter build linux` puis `usine jouer`. Les avertissements Mesa/EGL (pas de GPU) sont sans effet : rendu logiciel, jeu fluide.
+- Boucle d'amélioration validée : retours de l'enfant → sondage → propositions de l'Analyste → choix → itération 2 (plan delta : tests puis implémentation) → version 2 assemblée. Les 5 corrections demandées (écrans noirs, réglages ignorés, tentatives masquées en cas de défaite, interface trop petite) ont été confirmées en jouant.
+- Défauts corrigés grâce à cette boucle : l'assemblage hôte modifiait des fichiers verrouillés de `source/` (il se fait maintenant dans un clone temporaire) ; la CLI `fabriquer` ignorait les changements choisis (`Factory.fabricate` les lit désormais).
+- Constats : le Gardien a été indisponible une fois (relance sans autre changement) ; les étapes 2b, 7 et 8 ont demandé 2 à 3 essais.
+
+## Encore ouvert
+
+- Qualité des entretiens selon les modèles choisis (phases 1 à 4, non exercées ici : `creer` part de la spécification de référence) : les prompts sont dans `src/workshops/` et méritent d'être ajustés avec de vrais enfants.
+- Le recalcul des exemples par un second rôle réduit les erreurs, sans les éliminer : la validation des exemples par l'enfant à la porte 1 reste importante.
+- L'espace parent est réduit à la configuration et à la ligne de commande ; un code parent dans l'interface reste à faire.
+- Pas encore d'application de bureau ni de paquet d'installation : l'usine se lance depuis le dépôt.

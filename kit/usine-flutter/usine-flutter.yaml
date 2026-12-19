@@ -1,0 +1,33 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Usine à jeux — Flutter hors ligne
+description: SDK Flutter figé et cache pub pré-rempli avec les seuls paquets autorisés par l'architecture
+kind: mixin
+version: "0.1.0"
+
+args:
+  flutterVersion:
+    default: "3.50.3"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    buildArg: FLUTTER_VERSION
+
+provides: ["flutter@${{ kit.args.flutterVersion }}"]
+
+# Aucune capacité réseau demandée : Flutter et pub travaillent hors ligne. Le blocage effectif
+# vient de la politique de sbx (la vérification est créée avec --deny-network '**').
+# Les accès au fournisseur LLM sont ouverts par l'usine (« usine installer »), pas par ce kit.
+capabilities:
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        # Flutter (usine à jeux)
+
+        - `flutter` et `dart` sont sur le PATH ; le SDK est figé, ne le mets pas à jour.
+        - Il n'y a pas d'accès réseau : utilise toujours `flutter pub get --offline`.
+        - Le cache pub ne contient que les paquets autorisés : n'ajoute aucune dépendance.
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context
+
+dockerfile: usine-flutter.dockerfile

@@ -1,0 +1,7 @@
+{
+  "@@locale": "fr",
+  "appTitle": "__NAME__",
+  "@appTitle": { "description": "Titre de l'application" },
+  "workInProgress": "Ton jeu est en cours de fabrication !",
+  "@workInProgress": { "description": "Message provisoire de l'écran d'accueil" }
+}

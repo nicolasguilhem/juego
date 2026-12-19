@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import {
+  checkChangedFiles, checkForbiddenApis, checkHardcodedStrings, checkImports, parsePubspecDependencies, runStaticChecks, treeHash,
+} from "../src/checks/staticChecks.ts";
+import { sha256 } from "../src/storage/projectStore.ts";
+
+function project(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "checks-"));
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  return dir;
+}
+
+const PUBSPEC = `name: jeu
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+`;
+const ARB = JSON.stringify({ "@@locale": "fr", appTitle: "Jeu" });
+
+test("lib/core ne doit importer ni Flutter ni paquet externe", () => {
+  assert.equal(checkImports("lib/core/a.dart", "import 'package:material_ui/material_ui.dart';", "jeu")[0]?.code, "forbiddenImport");
+  assert.equal(checkImports("lib/core/a.dart", "import 'dart:math';\nimport 'b.dart';", "jeu").length, 0);
+  assert.equal(checkImports("lib/core/a.dart", "import 'dart:ui';", "jeu")[0]?.code, "forbiddenImport");
+});
+
+test("les couches respectent ui → game → core", () => {
+  assert.equal(checkImports("lib/core/a.dart", "import '../game/g.dart';", "jeu")[0]?.code, "layerViolation");
+  assert.equal(checkImports("lib/game/g.dart", "import 'package:jeu/ui/app.dart';", "jeu")[0]?.code, "layerViolation");
+  assert.equal(checkImports("lib/ui/s.dart", "import '../game/g.dart';\nimport 'package:jeu/core/a.dart';", "jeu").length, 0);
+});
+
+test("dart:io, dart:ffi et les imports conditionnels sont interdits", () => {
+  assert.equal(checkImports("lib/ui/a.dart", "import 'dart:io';", "jeu").length, 1);
+  assert.equal(checkImports("lib/ui/a.dart", "import 'dart:ffi';", "jeu").length, 1);
+  assert.equal(checkImports("lib/ui/a.dart", "import 'stub.dart' if (dart.library.io) 'dart:io';", "jeu").length, 1);
+  assert.equal(checkImports("lib/ui/a.dart", "import 'package:http/http.dart';", "jeu")[0]?.code, "forbiddenImport");
+});
+
+test("images bitmap, réseau et appels natifs sont détectés, pas les commentaires", () => {
+  assert.equal(checkForbiddenApis("lib/ui/a.dart", "Image.asset('x.png')").length, 1);
+  assert.equal(checkForbiddenApis("lib/ui/a.dart", "final c = HttpClient();").length, 1);
+  assert.equal(checkForbiddenApis("lib/ui/a.dart", "// Image.network(url)\nconst x = 1;").length, 0);
+});
+
+test("les chaînes affichées en dur sont refusées, les interpolations acceptées", () => {
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('Bonjour')").length, 1);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Semantics(label: 'case vide')").length, 1);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('$score')\nText('${l10n.title}')\nText('42')").length, 0);
+});
+
+test("pubspec : liste blanche, sources git et dependency_overrides", () => {
+  const deps = parsePubspecDependencies(`${PUBSPEC}  http: ^1.0.0\n`);
+  assert.deepEqual(deps.sections.dev_dependencies?.map((d) => d.name), ["flutter_test", "http"]);
+  const dir = project({ "pubspec.yaml": `${PUBSPEC}dependency_overrides:\n  intl: any\n`, "lib/l10n/app_fr.arb": ARB });
+  const codes = runStaticChecks({ dir, dartPackage: "jeu", lockedFiles: {}, lockedDirs: {} }).violations.map((v) => v.code);
+  assert.ok(codes.includes("dependencySourceNotAllowed"));
+  const git = project({ "pubspec.yaml": "dependencies:\n  flutter_riverpod:\n    git: https://x\n", "lib/l10n/app_fr.arb": ARB });
+  assert.ok(runStaticChecks({ dir: git, dartPackage: "jeu", lockedFiles: {}, lockedDirs: {} }).violations.some((v) => v.code === "dependencySourceNotAllowed"));
+});
+
+test("l'agent ne modifie que lib/ et test/, jamais un fichier verrouillé", () => {
+  const v = checkChangedFiles(
+    [{ status: "M", path: "pubspec.yaml" }, { status: "M", path: "test/core/a_test.dart" }, { status: "A", path: "linux/x.cc" }, { status: "A", path: "lib/core/b.dart" }],
+    { "test/core/a_test.dart": "x" },
+    { linux: "y" },
+  );
+  assert.deepEqual(v.map((x) => x.code), ["changeOutsideAllowedArea", "lockedFileModified", "lockedDirModified"]);
+});
+
+test("verrous : empreinte modifiée, fichier supprimé, dossier modifié", () => {
+  const dir = project({ "pubspec.yaml": PUBSPEC, "lib/l10n/app_fr.arb": ARB, "test/a_test.dart": "v1", "linux/c.txt": "1" });
+  const lockedDirs = { linux: treeHash(join(dir, "linux")) };
+  writeFileSync(join(dir, "linux/c.txt"), "2");
+  const report = runStaticChecks({ dir, dartPackage: "jeu", lockedFiles: { "test/a_test.dart": sha256("v0"), "gone.dart": "z" }, lockedDirs });
+  const codes = report.violations.map((v) => v.code).sort();
+  assert.deepEqual(codes, ["lockedDirModified", "lockedFileModified", "missingFile"]);
+});
+
+test("chemins interdits, permission réseau et chaînes ARB extraites", () => {
+  const dir = project({
+    "pubspec.yaml": PUBSPEC,
+    "hook/build.dart": "",
+    "lib/ui/logo.png": "x",
+    "android/app/src/main/AndroidManifest.xml": '<uses-permission android:name="android.permission.INTERNET"/>',
+    "lib/l10n/app_fr.arb": JSON.stringify({ "@@locale": "fr", win: "Bravo !", "@win": {} }),
+  });
+  const report = runStaticChecks({ dir, dartPackage: "jeu", lockedFiles: {}, lockedDirs: {} });
+  const codes = report.violations.map((v) => v.code);
+  assert.ok(codes.includes("forbiddenPath"));
+  assert.ok(codes.includes("networkPermission"));
+  assert.deepEqual(report.arbStrings, [{ key: "win", value: "Bravo !" }]);
+});

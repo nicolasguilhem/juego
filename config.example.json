@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "projectsDir": "~/UsineAJeux/projets",
+  "llm": {
+    "providers": [
+      { "id": "principal", "baseUrl": "https://api.exemple-fournisseur.com/v1", "apiKeyEnv": "USINE_CLE_PRINCIPAL" },
+      { "id": "economique", "baseUrl": "https://api.autre-fournisseur.com/v1", "apiKeyEnv": "USINE_CLE_ECONOMIQUE" }
+    ],
+    "tiers": {
+      "light": { "provider": "economique", "model": "nom-du-petit-modele" },
+      "standard": { "provider": "economique", "model": "nom-du-modele-intermediaire" },
+      "frontier": { "provider": "principal", "model": "nom-du-modele-frontier" }
+    },
+    "roleOverrides": {},
+    "maxTokensPerProject": 2000000,
+    "requestTimeoutMs": 120000
+  },
+  "sandbox": {
+    "sbxCommand": "sbx",
+    "pinnedSbxVersion": "0.55.0",
+    "flutterKit": "./kit/usine-flutter",
+    "agentWorkload": "opencode",
+    "verifyWorkload": "shell",
+    "opencodeCommand": "opencode",
+    "extraAllowedHosts": ["registry.npmjs.org:443"],
+    "agentTimeoutMs": 2700000,
+    "verifyTimeoutMs": 1200000
+  },
+  "flutter": { "command": "flutter" },
+  "pipeline": { "maxAttemptsPerStep": 3, "escalateAfter": 1 }
+}

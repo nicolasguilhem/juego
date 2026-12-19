@@ -1,0 +1,455 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { OpencodeAgent, sandboxKeyEnv } from "./agent/opencode.ts";
+import { type FactoryConfig, providerById } from "./config.ts";
+import { type FactoryEvent, transition } from "./domain/factoryState.ts";
+import { Guardian } from "./guardrails/guardian.ts";
+import { Budget, type FetchLike, LlmClient } from "./llm/client.ts";
+import { HostBuilder, GameLauncher } from "./pipeline/builder.ts";
+import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts";
+import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
+import { LlmTestReviewer } from "./pipeline/testReviewer.ts";
+import { SandboxVerifier } from "./pipeline/verifier.ts";
+import type { CommandRunner } from "./process/runner.ts";
+import { ProgressBus } from "./progress/events.ts";
+import { Sbx } from "./sandbox/sbx.ts";
+import { type Project, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
+import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
+import { isComplete } from "./workshops/common.ts";
+import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop } from "./workshops/designWorkshop.ts";
+import { FeedbackWorkshop } from "./workshops/feedbackWorkshop.ts";
+import { SPEC_REJECTION_REASONS, SPEC_SLOTS, SpecWorkshop } from "./workshops/specWorkshop.ts";
+
+/** Spécification d'exemple utilisée comme modèle par le Rédacteur. */
+export const EXAMPLE_SPEC_PATH = join(TEMPLATE_DIR, "..", "..", "docs", "exemples", "specification-mastermind.md");
+/** Architecture technique de référence, figée dans chaque nouveau projet. */
+export const DEFAULT_ARCHITECTURE_PATH = join(TEMPLATE_DIR, "..", "..", "docs", "exemples", "architecture-technique.md");
+
+export type FabricateResult =
+  | { status: "ready"; executable: string }
+  | { status: "needsAdult"; report: string }
+  | { status: "paused"; reason: string };
+
+export interface DoctorCheck {
+  id: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface FactoryOptions {
+  fetch?: FetchLike;
+  env?: Record<string, string | undefined>;
+  bus?: ProgressBus;
+}
+
+/** Point d'entrée unique de l'usine, utilisé par le CLI et par l'interface. */
+export class Factory {
+  readonly store: ProjectStore;
+  readonly bus: ProgressBus;
+  readonly sbx: Sbx;
+  private readonly env: Record<string, string | undefined>;
+
+  constructor(
+    readonly config: FactoryConfig,
+    private readonly runner: CommandRunner,
+    private readonly options: FactoryOptions = {},
+  ) {
+    this.store = new ProjectStore(config.projectsDir, runner);
+    this.bus = options.bus ?? new ProgressBus();
+    this.env = options.env ?? process.env;
+    this.sbx = new Sbx(runner, {
+      command: config.sandbox.sbxCommand,
+      flutterKit: resolveKit(config.sandbox.flutterKit),
+      agentWorkload: config.sandbox.agentWorkload,
+      verifyWorkload: config.sandbox.verifyWorkload,
+    });
+  }
+
+  private llmFor(project: Project): LlmClient {
+    const used = project
+      .readJournal()
+      .filter((e) => e.kind === "llmUsage")
+      .reduce((n, e) => n + Number(e.tokens ?? 0), 0);
+    return new LlmClient(this.config, new Budget(this.config.llm.maxTokensPerProject, used), {
+      fetch: this.options.fetch,
+      env: this.env,
+      onUsage: (role, tier, usage) =>
+        project.journal({ kind: "llmUsage", role, tier, tokens: usage.promptTokens + usage.completionTokens }),
+    });
+  }
+
+  /**
+   * Crée un projet à partir d'entrants de référence fournis par un adulte
+   * (par exemple la spécification Mastermind) : les phases 1 à 4 sont
+   * considérées comme validées et tracées comme telles dans le journal.
+   */
+  async createFromReferenceInputs(input: {
+    name: string;
+    architecturePath: string;
+    specificationPath: string;
+    designTokensPath?: string;
+  }): Promise<Project> {
+    const project = await this.store.create(input);
+    project.journal({ kind: "referenceInputs", note: "Spécification et design fournis par un adulte ; phases 1 à 4 non jouées." });
+    let state = project.readMeta().state;
+    const events: FactoryEvent[] = [{ type: "specReady" }, { type: "specApproved" }, { type: "designReady" }, { type: "designApproved" }];
+    for (const event of events) {
+      const result = transition(state, event);
+      if (!result.ok) throw new Error(`Transition refusée : ${result.error.event} en phase ${result.error.phase}`);
+      state = result.state;
+    }
+    project.setState(state);
+    return project;
+  }
+
+  /** Nouveau projet d'enfant : il commence par l'entretien de l'idée (phase 1). */
+  async createProject(name: string, architecturePath = DEFAULT_ARCHITECTURE_PATH): Promise<Project> {
+    return this.store.create({ name, architecturePath });
+  }
+
+  private workshops(project: Project) {
+    const llm = this.llmFor(project);
+    const guardian = new Guardian({ llm });
+    const spec = new SpecWorkshop({ project, llm, guardian, exampleSpecPath: EXAMPLE_SPEC_PATH });
+    const design = new DesignWorkshop({ project, llm, guardian });
+    const feedback = new FeedbackWorkshop({ project, llm, guardian, design });
+    return { spec, design, feedback };
+  }
+
+  private expectPhase(project: Project, ...phases: string[]): void {
+    const phase = project.readMeta().state.phase;
+    if (!phases.includes(phase)) throw new Error(`Action impossible en phase « ${phase} ».`);
+  }
+
+  /** Phase 1 : un message de l'enfant à l'Interviewer. */
+  async specMessage(slug: string, text: string) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "specInterview");
+    return this.workshops(project).spec.message(text);
+  }
+
+  /** Fin de la phase 1 : rédaction contrôlée, carte d'identité, passage à la porte 1. */
+  async specDraft(slug: string) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "specInterview");
+    const { spec } = this.workshops(project);
+    if (!isComplete(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS)) {
+      return { ok: false as const, issues: ["La fiche du jeu n'est pas encore complète."] };
+    }
+    const drafted = await spec.draft();
+    if (!drafted.ok) return drafted;
+    const card = await spec.kidCard();
+    this.applyEvent(project, { type: "specReady" });
+    return { ok: true as const, card };
+  }
+
+  /** Porte 1 : décision de l'enfant, avec trace de la présence d'un adulte. */
+  async specGate(slug: string, decision: { approved: boolean; reason?: string; detail?: string; adultPresent: boolean }) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "specGate");
+    project.journal({ kind: "gate", gate: "spec", approved: decision.approved, adultPresent: decision.adultPresent, reason: decision.reason });
+    if (decision.approved) {
+      await project.inputsGit.commitAll("Spécification validée par l'enfant");
+      await project.inputsGit.tag(`spec-validee-${Date.now()}`);
+      this.applyEvent(project, { type: "specApproved" });
+      return;
+    }
+    const reasonId = decision.reason && decision.reason in SPEC_REJECTION_REASONS ? decision.reason : "other";
+    this.workshops(project).spec.reopenSlotsFor(reasonId);
+    const label = SPEC_REJECTION_REASONS[reasonId]!.label;
+    this.applyEvent(project, { type: "specRejected", reason: decision.detail ? `${label} : ${decision.detail}` : label });
+  }
+
+  /** Phase 3 : un message de l'enfant au Designer. */
+  async designMessage(slug: string, text: string) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "designInterview");
+    return this.workshops(project).design.message(text);
+  }
+
+  /** Fin de la phase 3 : jetons, design.md et maquettes, passage à la porte 2. */
+  async designDraft(slug: string) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "designInterview");
+    const { design } = this.workshops(project);
+    if (!isComplete(design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS)) {
+      return { ok: false as const, issues: ["La fiche de style n'est pas encore complète."] };
+    }
+    const drafted = await design.draft();
+    if (!drafted.ok) return drafted;
+    this.applyEvent(project, { type: "designReady" });
+    return { ok: true as const };
+  }
+
+  mockupPath(slug: string): string {
+    return this.workshops(this.store.open(slug)).design.mockupPath;
+  }
+
+  /** Porte 2 : validation des maquettes. */
+  async designGate(slug: string, decision: { approved: boolean; reason?: string; detail?: string; adultPresent: boolean }) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "designGate");
+    project.journal({ kind: "gate", gate: "design", approved: decision.approved, adultPresent: decision.adultPresent, reason: decision.reason });
+    if (decision.approved) {
+      await project.inputsGit.commitAll("Design validé par l'enfant");
+      this.applyEvent(project, { type: "designApproved" });
+      return;
+    }
+    const reasonId = decision.reason && decision.reason in DESIGN_REJECTION_REASONS ? decision.reason : "other";
+    this.workshops(project).design.reopenSlotsFor(reasonId);
+    const label = DESIGN_REJECTION_REASONS[reasonId]!.label;
+    this.applyEvent(project, { type: "designRejected", reason: decision.detail ? `${label} : ${decision.detail}` : label });
+  }
+
+  /** Phase 6 : sondage de l'enfant après avoir joué. */
+  async feedbackSubmit(slug: string, survey: unknown) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "feedback");
+    return this.workshops(project).feedback.submit(survey);
+  }
+
+  /** Phase 6 : l'enfant coche les améliorations ; elles sont intégrées aux entrants puis fabriquées. */
+  async feedbackChoose(slug: string, ids: string[], adultPresent: boolean) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "feedback");
+    project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
+    const applied = await this.workshops(project).feedback.applyChoices(ids);
+    if (!applied.ok) return applied;
+    this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
+    writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
+    return applied;
+  }
+
+  /** L'enfant déclare son jeu terminé. */
+  finish(slug: string): void {
+    this.applyEvent(this.store.open(slug), { type: "gameFinished" });
+  }
+
+  readSnapshot(slug: string) {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    const w = this.workshopFilesOnly(project);
+    return {
+      meta,
+      specChat: w.spec.files.readHistory(meta.state.iteration),
+      designChat: w.design.files.readHistory(meta.state.iteration),
+      specSheet: w.spec.files.readSheet(SPEC_SLOTS),
+      designSheet: w.design.files.readSheet(DESIGN_SLOTS),
+      card: w.spec.readCard(),
+      proposals: w.feedback.readProposals(),
+      ideasForLater: readFileSync(project.ideasForLaterPath, "utf8"),
+      specReasons: SPEC_REJECTION_REASONS,
+      designReasons: DESIGN_REJECTION_REASONS,
+    };
+  }
+
+  /** Accès en lecture aux fichiers des ateliers, sans créer de client LLM. */
+  private workshopFilesOnly(project: Project) {
+    const guardian = new Guardian();
+    const llm = this.llmFor(project);
+    const spec = new SpecWorkshop({ project, llm, guardian, exampleSpecPath: EXAMPLE_SPEC_PATH });
+    const design = new DesignWorkshop({ project, llm, guardian });
+    return { spec, design, feedback: new FeedbackWorkshop({ project, llm, guardian, design }) };
+  }
+
+  /** Phase 5 : fabrique (ou améliore) le jeu, puis le construit pour la machine hôte. */
+  async fabricate(slug: string, givenChanges?: string[]): Promise<FabricateResult> {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    // Sans liste explicite, reprend les changements choisis par l'enfant pour cette itération.
+    const changesPath = join(project.root, "retours", `changements-iteration-${meta.state.iteration}.json`);
+    const changes = givenChanges ?? (existsSync(changesPath) ? (JSON.parse(readFileSync(changesPath, "utf8")) as string[]) : []);
+    if (meta.state.phase !== "implementing") {
+      throw new Error(`Le projet est en phase « ${meta.state.phase} » : la fabrication n'est possible qu'en phase « implementing ».`);
+    }
+    const llm = this.llmFor(project);
+    const guardian = new Guardian({ llm });
+    const initializer = new ProjectInitializer(this.runner, this.config.flutter.command);
+    this.bus.emitProgress({ type: "info", kidMessage: "Je prépare l'atelier de ton jeu" });
+    await initializer.initialize(project);
+
+    const fabrication = new Fabrication(project, {
+      config: this.config,
+      sbx: this.sbx,
+      agent: new OpencodeAgent(this.sbx, this.config),
+      verifier: new SandboxVerifier(this.sbx, project.sourceGit, this.config.sandbox.verifyTimeoutMs),
+      bus: this.bus,
+      guardian,
+      testReviewer: new LlmTestReviewer(llm),
+    });
+    const plan = meta.state.iteration <= 1 ? initialPlan() : deltaPlan(changes, meta.state.iteration);
+
+    let outcome;
+    try {
+      outcome = await fabrication.runPlan(plan);
+    } catch (error) {
+      if (error instanceof GuardianUnavailableError) {
+        project.journal({ kind: "paused", reason: error.message });
+        return { status: "paused", reason: error.message };
+      }
+      throw error;
+    }
+    if (!outcome.ok) {
+      this.applyEvent(project, { type: "buildFailed", report: outcome.report });
+      return { status: "needsAdult", report: outcome.report };
+    }
+
+    this.bus.emitProgress({ type: "building", kidMessage: "J'assemble ton jeu pour cet ordinateur" });
+    const build = await new HostBuilder(this.runner, this.config.flutter.command).build(project, meta.state.iteration);
+    if (!build.ok || !build.executable) {
+      this.applyEvent(project, { type: "buildFailed", report: build.log });
+      return { status: "needsAdult", report: build.log };
+    }
+    this.applyEvent(project, { type: "buildSucceeded" });
+    this.bus.emitProgress({ type: "buildReady", path: build.executable });
+    return { status: "ready", executable: build.executable };
+  }
+
+  /** Lance la dernière version construite ; à la fermeture, l'usine passe au sondage. */
+  async play(slug: string): Promise<{ exitCode: number; crashed: boolean }> {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    const last = meta.builds.at(-1);
+    if (!last) throw new Error("Aucune version construite pour ce projet.");
+    const result = await new GameLauncher(this.runner).launch(project, last.path, last.platform);
+    this.bus.emitProgress({ type: "gameClosed", exitCode: result.exitCode });
+    if (project.readMeta().state.phase === "playtest") this.applyEvent(project, { type: "playtestFinished" });
+    return { exitCode: result.exitCode, crashed: result.exitCode !== 0 };
+  }
+
+  /** Intervention d'un adulte après un blocage : reprise de la fabrication. */
+  resumeAfterAdult(slug: string): void {
+    this.applyEvent(this.store.open(slug), { type: "adultResolved" });
+  }
+
+  applyEvent(project: Project, event: FactoryEvent): void {
+    const result = transition(project.readMeta().state, event);
+    if (!result.ok) throw new Error(`Événement « ${result.error.event} » refusé en phase « ${result.error.phase} ».`);
+    project.setState(result.state);
+  }
+
+  /**
+   * Installation par l'adulte : les clés sont confiées au proxy de sbx comme
+   * secrets limités au domaine du fournisseur, et seules ces destinations
+   * sont ouvertes dans la politique réseau.
+   */
+  async installSandboxAccess(): Promise<string[]> {
+    const done: string[] = [];
+    const providerIds = new Set([this.config.llm.tiers.standard.provider, this.config.llm.tiers.frontier.provider]);
+    for (const id of providerIds) {
+      const provider = providerById(this.config, id);
+      const key = this.env[provider.apiKeyEnv];
+      if (!key) throw new Error(`La variable ${provider.apiKeyEnv} doit contenir la clé du fournisseur ${id}.`);
+      const url = new URL(provider.baseUrl);
+      const port = url.port || (url.protocol === "https:" ? "443" : "80");
+      await this.sbx.setCustomSecret(url.hostname, sandboxKeyEnv(provider), key);
+      await this.sbx.allowNetwork(`${url.hostname}:${port}`);
+      done.push(`${id} → ${url.hostname}:${port}`);
+    }
+    for (const host of this.config.sandbox.extraAllowedHosts) {
+      await this.sbx.allowNetwork(host);
+      done.push(`supplémentaire → ${host}`);
+    }
+    return done;
+  }
+
+  async doctor(): Promise<DoctorCheck[]> {
+    const checks: DoctorCheck[] = [];
+    const major = Number(process.versions.node.split(".")[0]);
+    checks.push({ id: "node", ok: major >= 22, message: `Node.js ${process.versions.node}` });
+    checks.push(await this.commandCheck("git", "git", ["--version"]));
+    checks.push(await this.commandCheck("flutter", this.config.flutter.command, ["--version"]));
+    try {
+      const version = await this.sbx.version();
+      const pinned = this.config.sandbox.pinnedSbxVersion;
+      checks.push({
+        id: "sbx",
+        ok: !pinned || pinned === version,
+        message: pinned && pinned !== version ? `sbx ${version} (version validée : ${pinned})` : `sbx ${version}`,
+      });
+      for (const c of await this.sbx.diagnose()) {
+        const passed = ["ok", "pass", "passed", "skip", "skipped"].includes(c.status.toLowerCase());
+        // Une version plus récente de sbx n'est pas une panne ; la version validée est suivie par le contrôle « sbx ».
+        const ok = passed || (c.id === "binary-version" && c.status.toLowerCase() === "warn");
+        checks.push({ id: `sbx:${c.id}`, ok, message: c.message ?? c.status });
+        if (c.id === "global-network-policy" && !/^(skip|skipped)$/i.test(c.status)) {
+          const denyAll = /deny-all/i.test(c.message ?? "");
+          checks.push({
+            id: "sbx:reseau-agent",
+            ok: denyAll,
+            message: denyAll
+              ? "politique réseau globale : tout est bloqué sauf les destinations ouvertes par l'usine"
+              : `politique réseau globale « ${c.message ?? "inconnue"} » : la sandbox de l'agent peut joindre d'autres sites que le fournisseur LLM (recommandé : sbx policy reset puis sbx policy init deny-all, avant « usine installer »)`,
+          });
+        }
+      }
+    } catch (error) {
+      checks.push({ id: "sbx", ok: false, message: `sbx indisponible : ${(error as Error).message}` });
+    }
+    for (const provider of this.config.llm.providers) {
+      checks.push({
+        id: `cle:${provider.id}`,
+        ok: Boolean(this.env[provider.apiKeyEnv]),
+        message: this.env[provider.apiKeyEnv] ? `clé présente (${provider.apiKeyEnv})` : `variable ${provider.apiKeyEnv} absente`,
+      });
+    }
+    const kit = resolveKit(this.config.sandbox.flutterKit);
+    const kitIsLocal = kit.startsWith("/") || kit.startsWith(".");
+    checks.push({ id: "kit", ok: !kitIsLocal || existsSync(kit), message: `kit Flutter : ${kit}` });
+    checks.push({ id: "gabarit", ok: existsSync(TEMPLATE_DIR), message: `gabarit : ${TEMPLATE_DIR}` });
+    checks.push(...(await this.hostToolchainChecks()));
+    return checks;
+  }
+
+  /**
+   * Outils nécessaires à `flutter build` pour la plateforme hôte ; sans eux
+   * l'assemblage échoue en fin de fabrication et le projet passe en « needsAdult ».
+   */
+  private async hostToolchainChecks(): Promise<DoctorCheck[]> {
+    const platform = detectHostPlatform();
+    const tools: Array<[string, string, string[]]> =
+      platform === "linux"
+        ? [
+            ["clang++", "clang++", ["--version"]],
+            ["cmake", "cmake", ["--version"]],
+            ["ninja", "ninja", ["--version"]],
+            ["pkg-config", "pkg-config", ["--version"]],
+            ["gtk3", "pkg-config", ["--modversion", "gtk+-3.0"]],
+          ]
+        : platform === "macos"
+          ? [["xcode", "xcodebuild", ["-version"]]]
+          : [];
+    const checks: DoctorCheck[] = [];
+    for (const [name, command, args] of tools) {
+      const check = await this.commandCheck(`compilation:${name}`, command, args);
+      checks.push(
+        check.ok
+          ? check
+          : { ...check, message: `${check.message} — requis pour assembler le jeu sous ${platform} (voir « flutter doctor »)` },
+      );
+    }
+    return checks;
+  }
+
+  /** Propositions de l'Analyste pour l'itération courante (phase 6). */
+  feedbackProposals(slug: string) {
+    const project = this.store.open(slug);
+    this.expectPhase(project, "feedback");
+    return this.workshops(project).feedback.readProposals();
+  }
+
+  private async commandCheck(id: string, command: string, args: string[]): Promise<DoctorCheck> {
+    try {
+      const result = await this.runner.run(command, args, { timeoutMs: 60_000 });
+      return { id, ok: result.exitCode === 0, message: (result.stdout || result.stderr).split("\n")[0]?.trim() ?? "" };
+    } catch (error) {
+      return { id, ok: false, message: `${command} introuvable (${(error as Error).message})` };
+    }
+  }
+}
+
+/** Les chemins de kit relatifs sont résolus depuis la racine de l'usine. */
+function resolveKit(kit: string): string {
+  if (!kit.startsWith(".")) return kit;
+  return isAbsolute(kit) ? kit : resolve(join(TEMPLATE_DIR, "..", ".."), kit);
+}

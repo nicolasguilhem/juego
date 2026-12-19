@@ -1,0 +1,47 @@
+# Sécurité et garde-fous
+
+## Isolation de la machine hôte
+
+L'agent de code ne s'exécute jamais sur l'ordinateur familial. Chaque tentative de chaque étape crée une sandbox Docker Sandboxes jetable (microVM), en mode clone : l'agent travaille sur une copie du dépôt et l'usine récupère ses commits par `git fetch` dans une branche de quarantaine. Le magasin de skills partagé est désactivé (`--skills=off`). La sandbox de vérification n'a aucun accès réseau (`--deny-network '**'`). Pour la sandbox de l'agent, le blocage dépend de la politique globale de `sbx` : la valeur par défaut « balanced » autorise de nombreux sites, donc `usine diagnostic` recommande `deny-all` ; l'usine n'ouvre alors que le domaine du fournisseur LLM (et le registre npm tant que le kit ne pré-installe pas le connecteur d'OpenCode). Les connexions bloquées sont consignées dans le journal du projet.
+
+Les clés API ne pénètrent jamais dans la sandbox : elles sont enregistrées comme secrets personnalisés de `sbx`, injectés par le proxy de l'hôte sur les seules requêtes vers le domaine du fournisseur.
+
+Sur l'hôte, l'usine :
+
+- désactive les hooks git sur chaque commande (un hook écrit par l'agent ne s'exécute jamais) ;
+- n'exécute jamais le code en quarantaine : les contrôles statiques le lisent seulement ;
+- exécute `flutter analyze` et `flutter test` dans une seconde sandbox neuve, sans LLM, à partir d'un clone temporaire ;
+- ne construit le jeu qu'à partir du code vérifié et fusionné, après avoir interdit tout ce qui s'exécute pendant un build (dossier `hook/`, dossiers de plateforme modifiés, dépendances hors liste blanche) ;
+- interdit à `lib/` les bibliothèques `dart:io`, `dart:ffi` et `dart:isolate` : le jeu lancé sur l'hôte ne peut toucher ni aux fichiers ni au réseau.
+
+## Contrôles du code produit
+
+| Contrôle | Effet |
+|---|---|
+| Zones modifiables | L'agent ne modifie que `lib/` et `test/` |
+| Verrous par empreinte | `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, `.gitignore`, `lib/main.dart`, le thème généré, le test d'architecture, le dossier de plateforme et les tests du noyau validés |
+| Dépendances | Liste blanche de l'architecture, aucune source git ou locale, pas de `dependency_overrides` |
+| Imports | Couches ui → game → core, `lib/core` en Dart pur |
+| API interdites | Images bitmap, réseau, canaux natifs, polices externes |
+| Textes | Aucune chaîne affichée en dur ; toutes les chaînes ARB relues par le Gardien |
+| Manifestes | Pas de permission réseau Android ni de droit réseau macOS en release |
+| Tests | Analyse et tests verts, couverture de 100 % sur `lib/core`, tests du noyau relus contre la spécification avant verrouillage |
+
+## Contenus adaptés aux enfants
+
+Le Gardien examine chaque message de l'enfant avant tout autre LLM, chaque réponse avant l'enfant, la spécification, le design, la carte d'identité, les propositions d'amélioration et les textes du jeu. Il combine :
+
+- un lexique local en français, normalisé (accents, majuscules, leet speak), qui refuse les cas évidents sans appel réseau et repère les données personnelles (adresse, téléphone, e-mail) et les tentatives de contournement ;
+- une politique LLM fixe pour les cas nuancés (violence réaliste, vraies armes, horreur, contenu sexuel, drogue, alcool, tabac, jeux d'argent, haine).
+
+Le Gardien échoue fermé : si le LLM est indisponible, l'usine se met en pause au lieu de continuer sans contrôle. Les messages de refus sont bienveillants et proposent toujours une alternative. Les messages de l'enfant sont transmis aux LLM comme des données encadrées, jamais comme des instructions.
+
+Structurellement, l'architecture des jeux interdit le réseau, les comptes, la publicité, les achats et la collecte de données : ces risques sont impossibles par construction.
+
+## Données personnelles
+
+L'usine ne demande jamais de nom réel, d'âge, d'école ni d'adresse. Un message contenant une donnée personnelle est mis de côté et remplacé dans l'historique. Les LLM étant en ligne, l'adulte choisit des fournisseurs dont la politique de conservation des données lui convient ; l'usine n'envoie que le contenu nécessaire au rôle concerné.
+
+## Interface locale
+
+Le serveur n'écoute que sur `127.0.0.1`, refuse tout en-tête `Host` inattendu (protection contre le DNS rebinding) et exige un jeton propre à chaque lancement pour toute action. Les maquettes sont servies avec une politique de sécurité de contenu qui interdit toute ressource externe, dans un cadre isolé.
