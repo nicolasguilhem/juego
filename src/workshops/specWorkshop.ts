@@ -8,10 +8,10 @@ import { sha256 } from "../storage/projectStore.ts";
 import { type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
 import { lintSpecification } from "./specLinter.ts";
 
-/** Cases de la fiche du jeu, dérivées de la section 15 de l'architecture. */
 /** Refus du linter pouvant être réparés sans consommer le budget de tentatives de fond. */
 const MAX_LINT_REPAIRS = 4;
 
+/** Cases de la fiche du jeu, dérivées de la section 15 de l'architecture. */
 export const SPEC_SLOTS: SlotDefinition[] = [
   { id: "idea", label: "Mon idée", hint: "le type de jeu en une phrase, adapté au périmètre (tirée du premier message de l'enfant)", required: true, implicit: true },
   { id: "goal", label: "Le but", hint: "ce que le joueur cherche à faire", required: true },
@@ -143,14 +143,20 @@ export class SpecWorkshop {
    * - Si le budget est épuisé, la version la plus avancée est gardée dans
    *   `brouillons/` pour un adulte (`kept: true`).
    */
-  async draft(maxAttempts = 4, seed?: { markdown: string; issues: string[] }): Promise<{ ok: true; specification: string } | { ok: false; issues: string[]; kept: boolean }> {
+  async draft(maxAttempts = 4, seed?: { markdown: string; issues: string[]; rank?: number }): Promise<{ ok: true; specification: string } | { ok: false; issues: string[]; kept: boolean }> {
     const { project, llm } = this.deps;
     const sheet = this.files.readSheet(SPEC_SLOTS);
     const architecture = readFileSync(project.architecturePath, "utf8");
     const example = readFileSync(this.deps.exampleSpecPath, "utf8");
+    const GENERIC_FEEDBACK = "Aucune remarque précise n'a été conservée : relis la version et corrige tout ce qui contredit l'architecture, la structure de l'exemple ou la fiche.";
     let previous = seed?.markdown ?? "";
-    let feedback = seed?.issues.join("\n") ?? "";
-    let best: { markdown: string; issues: string[]; rank: number } | undefined;
+    let feedback = seed ? (seed.issues.length > 0 ? seed.issues.join("\n") : GENERIC_FEEDBACK) : "";
+    // Le brouillon déjà gardé reste la référence : une tentative moins avancée ne l'écrase pas.
+    const baseline = seed ?? this.rejectedDraft();
+    let best: { markdown: string; issues: string[]; rank: number } | undefined = baseline
+      ? { markdown: baseline.markdown, issues: baseline.issues, rank: baseline.rank ?? 0 }
+      : undefined;
+    const baselineBest = best;
     let substantive = 0;
     let lintRepairs = 0;
     for (let attempt = 1; substantive < maxAttempts; attempt++) {
@@ -193,7 +199,12 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       if (issues.length === 0) {
         rank = 3;
         const verdict = await this.deps.guardian.check(markdown, "factoryOutput");
-        if (verdict.decision === "unavailable") return { ok: false, issues: ["Gardien indisponible : réessayer plus tard."], kept: false };
+        if (verdict.decision === "unavailable") {
+          // La spec a passé tous les autres contrôles : on la garde pour une relance.
+          const unavailable = ["Gardien indisponible : réessayer plus tard."];
+          this.keepDraft({ markdown, issues: unavailable, rank });
+          return { ok: false, issues: unavailable, kept: true };
+        }
         if (verdict.decision !== "accept") issues = [`[gardien] ${verdict.category ?? ""} ${verdict.alternative ?? ""}`];
       }
       if (issues.length === 0) {
@@ -207,18 +218,22 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       }
       feedback = issues.join("\n");
       previous = markdown;
-      project.journal({ kind: "specRejected", attempt, issues });
+      const lintRepair = rank === 0 && lintRepairs < MAX_LINT_REPAIRS;
+      project.journal({ kind: lintRepair ? "specLintRepaired" : "specRejected", attempt, issues });
       if (!best || rank > best.rank || (rank === best.rank && issues.length <= best.issues.length)) best = { markdown, issues, rank };
-      if (rank === 0 && lintRepairs < MAX_LINT_REPAIRS) lintRepairs++;
+      if (lintRepair) lintRepairs++;
       else substantive++;
     }
     const kept = best !== undefined;
-    if (best) {
-      mkdirSync(dirname(project.rejectedSpecificationPath), { recursive: true });
-      writeFileSync(project.rejectedSpecificationPath, best.markdown.endsWith("\n") ? best.markdown : `${best.markdown}\n`);
-      project.journal({ kind: "specDraftKept", path: project.rejectedSpecificationPath, issues: best.issues });
-    }
+    if (best && best !== baselineBest) this.keepDraft(best);
     return { ok: false, issues: best?.issues ?? [], kept };
+  }
+
+  private keepDraft(draft: { markdown: string; issues: string[]; rank: number }): void {
+    const { project } = this.deps;
+    mkdirSync(dirname(project.rejectedSpecificationPath), { recursive: true });
+    writeFileSync(project.rejectedSpecificationPath, draft.markdown.endsWith("\n") ? draft.markdown : `${draft.markdown}\n`);
+    project.journal({ kind: "specDraftKept", path: project.rejectedSpecificationPath, issues: draft.issues, rank: draft.rank });
   }
 
   /** Recalcul indépendant de chaque exemple par un autre rôle (et un autre modèle). */
@@ -246,12 +261,13 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
   }
 
   /** Meilleure version refusée gardée par `draft`, avec ses remarques (pour un adulte). */
-  rejectedDraft(): { markdown: string; issues: string[] } | undefined {
+  rejectedDraft(): { markdown: string; issues: string[]; rank?: number } | undefined {
     const path = this.deps.project.rejectedSpecificationPath;
     if (!existsSync(path)) return undefined;
     const kept = this.deps.project.readJournal().filter((e) => e.kind === "specDraftKept").at(-1);
     const issues = Array.isArray(kept?.issues) ? (kept.issues as unknown[]).map(String) : [];
-    return { markdown: readFileSync(path, "utf8"), issues };
+    const rank = typeof kept?.rank === "number" ? kept.rank : undefined;
+    return { markdown: readFileSync(path, "utf8"), issues, ...(rank === undefined ? {} : { rank }) };
   }
 
   readCard(): KidCard | undefined {

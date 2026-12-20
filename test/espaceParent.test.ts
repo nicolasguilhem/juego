@@ -134,6 +134,12 @@ test("espace parent : première configuration, verrou, validations, reprise et s
   const asParent = (await (await get(`/api/projets/${slug}/avancement`, session)).json()) as { report?: string };
   assert.equal(asParent.report, "RAPPORT SECRET");
 
+  // Brouillon refusé : réservé au parent, vide tant qu'aucun brouillon n'est gardé.
+  assert.equal((await post(`/api/parent/projets/${slug}/brouillon`, {})).status, 401);
+  assert.equal((await post(`/api/parent/projets/${slug}/brouillon/corriger`, {})).status, 401);
+  assert.deepEqual(await (await post(`/api/parent/projets/${slug}/brouillon`, {}, session)).json(), { markdown: null, issues: [] });
+  assert.notEqual((await post(`/api/parent/projets/${slug}/brouillon/corriger`, {}, session)).status, 200, "rien à corriger sans brouillon");
+
   assert.equal((await post(`/api/parent/projets/${slug}/reprendre`, {})).status, 401);
   assert.equal((await post(`/api/parent/projets/${slug}/reprendre`, {}, session)).status, 200);
   assert.equal(blocked.store.open(slug).readMeta().state.phase, "implementing");
