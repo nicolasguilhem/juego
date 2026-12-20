@@ -531,7 +531,8 @@
     const project = currentProject();
     if (!project || !text.trim() || awaitingReply) return;
     $("chat-error").textContent = "";
-    $("message").value = "";
+    const input = $("message");
+    input.value = "";
     setAwaiting(true);
     const phase = snapshot.meta.state.phase;
     const chat = $("chat");
@@ -545,7 +546,9 @@
       await refresh();
     } catch (e) {
       thinking.remove();
-      $("chat-error").textContent = e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Réessaie !" : e.message;
+      // Le texte de l'enfant n'est pas perdu : on le remet dans la zone de saisie.
+      if (!input.value) input.value = text;
+      $("chat-error").textContent = e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Attends un instant puis réessaie !" : e.message;
       setAwaiting(false);
       // Le tour a pu se terminer côté serveur : on relit la discussion pour ne rien dupliquer.
       refresh().catch(() => {});
@@ -557,16 +560,17 @@
     const phase = snapshot.meta.state.phase;
     if (awaitingReply) return;
     $("chat-error").textContent = "";
+    setAwaiting(true);
     $("now").textContent = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu…";
     document.body.classList.add("working");
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
       if (!result.ok) {
         $("chat-error").textContent = result.issues[0] ?? "Il manque encore quelque chose.";
-        if (result.missing && result.missing.length) { document.body.classList.remove("working"); await refresh(); return sendMessage(`Il reste : ${result.missing[0]}. On continue ?`); }
       }
     } catch (e) { $("chat-error").textContent = e.message; }
     document.body.classList.remove("working");
+    setAwaiting(false);
     refresh();
   }
 

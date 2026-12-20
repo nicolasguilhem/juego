@@ -209,3 +209,28 @@ test("deux créations simultanées du code parent : une seule réussit", async (
   const results = await Promise.allSettled([auth.setInitial("premier", auth.setupToken), auth.setInitial("second", auth.setupToken)]);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
 });
+
+test("fin d'entretien : fiche incomplète → cases manquantes, et 409 si un tour est en cours", async () => {
+  const dir = tmp("fin-");
+  const auth = new ParentAuth(join(dir, "parent.json"));
+  const factory = new Factory({ ...TEST_CONFIG, projectsDir: join(dir, "projets") }, new NodeCommandRunner(), { env: { TEST_KEY: "k" } });
+  const port = 45000 + Math.floor(Math.random() * 1000);
+  const server = await startServer(factory, port, { auth, configPath: join(dir, "config.json") });
+  const base = `http://127.0.0.1:${port}`;
+  const token = /const TOKEN = "([0-9a-f]+)"/.exec(await (await fetch(base)).text())?.[1] ?? "";
+  const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { "X-Juego-Token": token }, body: JSON.stringify(body) });
+  const { slug } = (await (await post("/api/projets", { name: "Fin" })).json()) as { slug: string };
+
+  const incomplete = (await (await post(`/api/projets/${slug}/idee/terminer`, {})).json()) as { ok: boolean; issues: string[]; missing: string[] };
+  assert.equal(incomplete.ok, false);
+  assert.ok(incomplete.missing.length > 0);
+  assert.match(incomplete.issues[0]!, /Il reste encore à finir : .+\./);
+
+  // Un tour en cours (verrou pris) : message et fin répondent 409.
+  const internals = factory as unknown as { interviewing: Set<string> };
+  internals.interviewing.add(slug);
+  assert.equal((await post(`/api/projets/${slug}/idee/message`, { text: "salut" })).status, 409);
+  assert.equal((await post(`/api/projets/${slug}/idee/terminer`, {})).status, 409);
+  internals.interviewing.delete(slug);
+  await server.close();
+});

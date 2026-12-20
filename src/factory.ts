@@ -42,14 +42,15 @@ export interface FactoryOptions {
   bus?: ProgressBus;
 }
 
-/** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
-/** Un tour d'entretien est déjà en cours pour ce projet. */
-function incompleteMessage(sheet: Sheet, slots: SlotDefinition[]): string {
-  return `Il reste encore à finir : ${missingSlots(sheet, slots).map((m) => m.label).join(", ")}.`;
+/** Message d'erreur listant les cases qu'il reste à finir. */
+function incompleteMessage(missing: Array<{ label: string }>): string {
+  return `Il reste encore à finir : ${missing.map((m) => m.label).join(", ")}.`;
 }
 
+/** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
 export class BusyError extends Error {}
 
+/** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
   private readonly interviewing = new Set<string>();
   readonly store: ProjectStore;
@@ -152,14 +153,18 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
     const { spec } = this.workshops(project);
-    if (!isComplete(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS)) {
-      return { ok: false as const, issues: [incompleteMessage(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS)], missing: missingSlots(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS).map((m) => m.label) };
-    }
-    const drafted = await spec.draft();
-    if (!drafted.ok) return drafted;
-    const card = await spec.kidCard();
-    this.applyEvent(project, { type: "specReady" });
-    return { ok: true as const, card };
+    return this.exclusiveTurn(slug, async () => {
+      const sheet = spec.files.readSheet(SPEC_SLOTS);
+      if (!isComplete(sheet, SPEC_SLOTS)) {
+        const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
+        return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
+      }
+      const drafted = await spec.draft();
+      if (!drafted.ok) return drafted;
+      const card = await spec.kidCard();
+      this.applyEvent(project, { type: "specReady" });
+      return { ok: true as const, card };
+    });
   }
 
   /** Porte 1 : décision de l'enfant, avec trace de la présence d'un adulte. */
@@ -191,13 +196,17 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "designInterview");
     const { design } = this.workshops(project);
-    if (!isComplete(design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS)) {
-      return { ok: false as const, issues: [incompleteMessage(design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS)], missing: missingSlots(design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS).map((m) => m.label) };
-    }
-    const drafted = await design.draft();
-    if (!drafted.ok) return drafted;
-    this.applyEvent(project, { type: "designReady" });
-    return { ok: true as const };
+    return this.exclusiveTurn(slug, async () => {
+      const sheet = design.files.readSheet(DESIGN_SLOTS);
+      if (!isComplete(sheet, DESIGN_SLOTS)) {
+        const missing = missingSlots(sheet, DESIGN_SLOTS).map((m) => ({ id: m.id, label: m.label }));
+        return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
+      }
+      const drafted = await design.draft();
+      if (!drafted.ok) return drafted;
+      this.applyEvent(project, { type: "designReady" });
+      return { ok: true as const };
+    });
   }
 
   mockupPath(slug: string): string {

@@ -160,7 +160,7 @@ test("entretien : la consigne liste les cases restantes, relance la confirmation
   assert.match(remainingText(sheet, SPEC_SLOTS), /J'ai fini/);
 });
 
-test("fabrique : un second message pendant un tour est refusé, et l'erreur de fin liste les cases manquantes", async () => {
+test("entretien : un second message pendant un tour est refusé", async () => {
   const { BusyError, Factory } = await import("../src/factory.ts");
   const f = Object.create(Factory.prototype) as unknown as { interviewing: Set<string>; exclusiveTurn: <T>(s: string, r: () => Promise<T>) => Promise<T> };
   f.interviewing = new Set();
@@ -170,4 +170,15 @@ test("fabrique : un second message pendant un tour est refusé, et l'erreur de f
   release();
   await first;
   await f.exclusiveTurn("p", async () => {});
+});
+
+test("entretien : une case renvoyée « proposée » à chaque tour déclenche quand même la confirmation", async () => {
+  const project = await newProject();
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const update = { reply: "Ok", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }] };
+  const llm = fakeLlm(Array.from({ length: 4 }, () => [{ decision: "accept" }, update, { decision: "accept" }]).flat(), calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  for (const text of ["a", "b", "c", "d"]) await workshop.message(text);
+  const prompts = calls.map((c) => JSON.stringify(c.messages)).filter((m) => m.includes("Il reste à confirmer"));
+  assert.match(prompts.at(-1)!, /C'est bien ça/);
 });

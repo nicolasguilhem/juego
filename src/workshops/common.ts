@@ -187,7 +187,13 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
   const known = new Set(ctx.slots.map((s) => s.id));
   for (const update of turn.slotUpdates) {
     if (!known.has(update.slot)) continue;
-    sheet.slots[update.slot] = { value: update.value.slice(0, 800), status: update.status };
+    const previous = sheet.slots[update.slot];
+    sheet.slots[update.slot] = {
+      value: update.value.slice(0, 800),
+      status: update.status,
+      // Une case qui reste « proposée » garde son compte, même si le LLM la renvoie à chaque tour.
+      ...(update.status === "proposed" && previous?.status === "proposed" && previous.proposedTurns !== undefined ? { proposedTurns: previous.proposedTurns } : {}),
+    };
   }
   // Compteur déterministe : une case reste « proposée » de tour en tour sans être confirmée.
   for (const s of ctx.slots) {
