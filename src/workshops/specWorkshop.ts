@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Guardian } from "../guardrails/guardian.ts";
 import type { LlmClient } from "../llm/client.ts";
@@ -7,6 +7,9 @@ import type { Project } from "../storage/projectStore.ts";
 import { sha256 } from "../storage/projectStore.ts";
 import { type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
 import { lintSpecification } from "./specLinter.ts";
+
+/** Refus du linter pouvant être réparés sans consommer le budget de tentatives de fond. */
+const MAX_LINT_REPAIRS = 4;
 
 /** Cases de la fiche du jeu, dérivées de la section 15 de l'architecture. */
 export const SPEC_SLOTS: SlotDefinition[] = [
@@ -130,17 +133,33 @@ export class SpecWorkshop {
 
   /**
    * Rédige la spécification depuis la fiche, puis la soumet au linter, au
-   * double calcul des exemples et au Contrôleur de conformité. Chaque refus
-   * est renvoyé au Rédacteur, jusqu'à `maxAttempts` fois.
+   * double calcul des exemples, au Contrôleur de conformité et au Gardien.
+   *
+   * - Dès la deuxième tentative, le Rédacteur reçoit sa version précédente et
+   *   ne corrige que les points signalés : les corrections s'accumulent.
+   * - Les refus du linter (mécaniques, peu coûteux) ne consomment pas le budget
+   *   `maxAttempts`, réservé aux refus de fond (exemples, conformité, Gardien) ;
+   *   ils sont limités à `MAX_LINT_REPAIRS` au total.
+   * - Si le budget est épuisé, la version la plus avancée est gardée dans
+   *   `brouillons/` pour un adulte (`kept: true`).
    */
-  async draft(maxAttempts = 3): Promise<{ ok: true; specification: string } | { ok: false; issues: string[] }> {
+  async draft(maxAttempts = 4, seed?: { markdown: string; issues: string[]; rank?: number }): Promise<{ ok: true; specification: string } | { ok: false; issues: string[]; kept: boolean }> {
     const { project, llm } = this.deps;
     const sheet = this.files.readSheet(SPEC_SLOTS);
     const architecture = readFileSync(project.architecturePath, "utf8");
     const example = readFileSync(this.deps.exampleSpecPath, "utf8");
-    let feedback = "";
-    let issues: string[] = [];
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const GENERIC_FEEDBACK = "Aucune remarque précise n'a été conservée : relis la version et corrige tout ce qui contredit l'architecture, la structure de l'exemple ou la fiche.";
+    let previous = seed?.markdown ?? "";
+    let feedback = seed ? (seed.issues.length > 0 ? seed.issues.join("\n") : GENERIC_FEEDBACK) : "";
+    // Le brouillon déjà gardé reste la référence : une tentative moins avancée ne l'écrase pas.
+    const baseline = seed ?? this.rejectedDraft();
+    let best: { markdown: string; issues: string[]; rank: number } | undefined = baseline
+      ? { markdown: baseline.markdown, issues: baseline.issues, rank: baseline.rank ?? 0 }
+      : undefined;
+    const baselineBest = best;
+    let substantive = 0;
+    let lintRepairs = 0;
+    for (let attempt = 1; substantive < maxAttempts; attempt++) {
       const result = await llm.chatJson("specWriter", [
         {
           role: "system",
@@ -150,18 +169,27 @@ La spécification ne répète pas l'architecture : elle s'y réfère. Identifian
 Obligatoire : tableau de cas de test calculés à la main, tableau de transitions avec quit, au moins deux niveaux (Facile, Normal),
 couleurs uniquement de la palette Okabe-Ito, section « Décisions ouvertes » contenant seulement « - Aucune ».
 Les sections hors « Hors périmètre » ne mentionnent jamais les sons, la musique, les indices, les images ni le réseau :
-si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons » dans les règles ou les écrans). Réponds en JSON : {"markdown": "..."}`,
+si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons » dans les règles ou les écrans).
+Si une version précédente t'est fournie, corrige UNIQUEMENT les points signalés et laisse tout le reste identique, mot pour mot ; en corrigeant, ne casse pas ce qui était juste. Réponds toujours avec le document complet, en JSON : {"markdown": "..."}`,
         },
         {
           role: "user",
-          content: `<architecture>\n${architecture}\n</architecture>\n\n<exemple>\n${example}\n</exemple>\n\n<fiche_validee_par_l_enfant>\n${sheetToText(sheet, SPEC_SLOTS)}\n</fiche_validee_par_l_enfant>${feedback ? `\n\nTa version précédente a été refusée :\n${feedback}` : ""}`,
+          content: `<architecture>\n${architecture}\n</architecture>\n\n<exemple>\n${example}\n</exemple>\n\n<fiche_validee_par_l_enfant>\n${sheetToText(sheet, SPEC_SLOTS)}\n</fiche_validee_par_l_enfant>${
+            previous ? `\n\n<version_precedente>\n${previous}\n</version_precedente>\n\nCette version a été refusée pour les raisons suivantes :\n${feedback}` : ""
+          }`,
         },
       ], z.object({ markdown: z.string().min(200) }));
       const markdown = result.markdown;
 
-      issues = lintSpecification(markdown).map((i) => `[${i.code}] ${i.detail}`);
-      if (issues.length === 0) issues = await this.oracleIssues(markdown);
+      // Rang d'avancement : 0 linter, 1 exemples, 2 conformité, 3 Gardien.
+      let rank = 0;
+      let issues = lintSpecification(markdown).map((i) => `[${i.code}] ${i.detail}`);
       if (issues.length === 0) {
+        rank = 1;
+        issues = await this.oracleIssues(markdown);
+      }
+      if (issues.length === 0) {
+        rank = 2;
         const conformity = await llm.chatJson("conformity", [
           { role: "system", content: "Tu es le Contrôleur de conformité. Vérifie que la spécification respecte l'architecture (périmètre, couches, accessibilité, informations cachées, hors ligne) et qu'elle est complète et sans ambiguïté. Réponds en JSON : {\"compliant\": true|false, \"issues\": [\"…\"]}" },
           { role: "user", content: `<architecture>\n${architecture}\n</architecture>\n\n<specification>\n${markdown}\n</specification>` },
@@ -169,8 +197,14 @@ si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons
         if (!conformity.compliant) issues = conformity.issues.map((i) => `[conformité] ${i}`);
       }
       if (issues.length === 0) {
+        rank = 3;
         const verdict = await this.deps.guardian.check(markdown, "factoryOutput");
-        if (verdict.decision === "unavailable") return { ok: false, issues: ["Gardien indisponible : réessayer plus tard."] };
+        if (verdict.decision === "unavailable") {
+          // La spec a passé tous les autres contrôles : on la garde pour une relance.
+          const unavailable = ["Gardien indisponible : réessayer plus tard."];
+          this.keepDraft({ markdown, issues: unavailable, rank });
+          return { ok: false, issues: unavailable, kept: true };
+        }
         if (verdict.decision !== "accept") issues = [`[gardien] ${verdict.category ?? ""} ${verdict.alternative ?? ""}`];
       }
       if (issues.length === 0) {
@@ -179,12 +213,27 @@ si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons
         project.updateMeta((m) => ({ ...m, inputs: { ...m.inputs, specificationSha256: sha256(markdown) } }));
         await project.inputsGit.commitAll(`Spécification rédigée (tentative ${attempt})`);
         project.journal({ kind: "specDrafted", attempt });
+        rmSync(project.rejectedSpecificationPath, { force: true });
         return { ok: true, specification: markdown };
       }
       feedback = issues.join("\n");
-      project.journal({ kind: "specRejected", attempt, issues });
+      previous = markdown;
+      const lintRepair = rank === 0 && lintRepairs < MAX_LINT_REPAIRS;
+      project.journal({ kind: lintRepair ? "specLintRepaired" : "specRejected", attempt, issues });
+      if (!best || rank > best.rank || (rank === best.rank && issues.length <= best.issues.length)) best = { markdown, issues, rank };
+      if (lintRepair) lintRepairs++;
+      else substantive++;
     }
-    return { ok: false, issues };
+    const kept = best !== undefined;
+    if (best && best !== baselineBest) this.keepDraft(best);
+    return { ok: false, issues: best?.issues ?? [], kept };
+  }
+
+  private keepDraft(draft: { markdown: string; issues: string[]; rank: number }): void {
+    const { project } = this.deps;
+    mkdirSync(dirname(project.rejectedSpecificationPath), { recursive: true });
+    writeFileSync(project.rejectedSpecificationPath, draft.markdown.endsWith("\n") ? draft.markdown : `${draft.markdown}\n`);
+    project.journal({ kind: "specDraftKept", path: project.rejectedSpecificationPath, issues: draft.issues, rank: draft.rank });
   }
 
   /** Recalcul indépendant de chaque exemple par un autre rôle (et un autre modèle). */
@@ -209,6 +258,16 @@ si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons
     if (verdict.decision !== "accept") throw new Error("La carte d'identité n'a pas passé le Gardien.");
     writeFileSync(this.cardPath, `${JSON.stringify(card, null, 2)}\n`);
     return card;
+  }
+
+  /** Meilleure version refusée gardée par `draft`, avec ses remarques (pour un adulte). */
+  rejectedDraft(): { markdown: string; issues: string[]; rank?: number } | undefined {
+    const path = this.deps.project.rejectedSpecificationPath;
+    if (!existsSync(path)) return undefined;
+    const kept = this.deps.project.readJournal().filter((e) => e.kind === "specDraftKept").at(-1);
+    const issues = Array.isArray(kept?.issues) ? (kept.issues as unknown[]).map(String) : [];
+    const rank = typeof kept?.rank === "number" ? kept.rank : undefined;
+    return { markdown: readFileSync(path, "utf8"), issues, ...(rank === undefined ? {} : { rank }) };
   }
 
   readCard(): KidCard | undefined {

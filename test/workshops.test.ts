@@ -80,7 +80,8 @@ test("rédaction : le linter refuse une version, la suivante passe oracle, confo
   const result = await workshop.draft();
   assert.equal(result.ok, true);
   assert.equal(readFileSync(project.specificationPath, "utf8"), good);
-  assert.ok(project.readJournal().some((e) => e.kind === "specRejected"));
+  assert.ok(project.readJournal().some((e) => e.kind === "specLintRepaired"));
+  assert.ok(!project.readJournal().some((e) => e.kind === "specRejected"), "un refus linter gratuit n'est pas montré comme refus");
 });
 
 test("rédaction : un exemple mal calculé est renvoyé au Rédacteur", async () => {
@@ -91,6 +92,97 @@ test("rédaction : un exemple mal calculé est renvoyé au Rédacteur", async ()
   const result = await workshop.draft(1);
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.issues[0]!, /exemple 8/);
+});
+
+test("rédaction : une retouche reçoit la version précédente, les refus du linter ne consomment pas le budget", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const lintBad = `${good}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { markdown: lintBad },
+    { markdown: lintBad },
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+  const result = await workshop.draft(1);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.kept, true);
+    assert.match(result.issues[0]!, /exemple 1/);
+  }
+  const writerCalls = calls.filter((c) => JSON.stringify(c.messages).includes("Rédacteur de spécifications"));
+  assert.equal(writerCalls.length, 3);
+  assert.doesNotMatch(JSON.stringify(writerCalls[0]!.messages), /version_precedente/);
+  assert.match(JSON.stringify(writerCalls[2]!.messages), /<version_precedente>/);
+  assert.equal(readFileSync(project.rejectedSpecificationPath, "utf8"), good);
+  assert.ok(project.readJournal().some((e) => e.kind === "specDraftKept"));
+});
+
+test("rédaction : le brouillon refusé est relisible, et la relance repart de lui puis le supprime", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "3", expectedInSpec: "a", recomputed: "b", matches: false }] },
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "a", matches: true }] },
+    { compliant: true, issues: [] },
+    { decision: "accept" },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  assert.equal(workshop.rejectedDraft(), undefined);
+  assert.equal((await workshop.draft(1)).ok, false);
+  const kept = workshop.rejectedDraft()!;
+  assert.equal(kept.markdown, good);
+  assert.match(kept.issues[0]!, /exemple 3/);
+  const result = await workshop.draft(4, kept);
+  assert.equal(result.ok, true);
+  assert.equal(workshop.rejectedDraft(), undefined);
+  const repairCall = calls.filter((c) => JSON.stringify(c.messages).includes("Rédacteur de spécifications")).at(-1)!;
+  assert.match(JSON.stringify(repairCall.messages), /<version_precedente>[\s\S]*exemple 3/);
+});
+
+test("rédaction : une correction moins avancée n'écrase pas le brouillon gardé, une remarque vide donne une consigne générique", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const lintBad = `${good}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "3", expectedInSpec: "a", recomputed: "b", matches: false }] },
+    ...Array.from({ length: 5 }, () => ({ markdown: lintBad })),
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  assert.equal((await workshop.draft(1)).ok, false);
+  assert.equal(workshop.rejectedDraft()?.rank, 1);
+  const result = await workshop.draft(1, { markdown: good, issues: [], rank: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(readFileSync(project.rejectedSpecificationPath, "utf8"), good, "le meilleur brouillon est conservé");
+  const writer = calls.filter((c) => JSON.stringify(c.messages).includes("Rédacteur de spécifications")).at(1)!;
+  assert.match(JSON.stringify(writer.messages), /Aucune remarque précise/);
+});
+
+test("rédaction : Gardien indisponible, la spécification contrôlée est gardée pour une relance", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "a", matches: true }] },
+    { compliant: true, issues: [] },
+  ]);
+  const unavailable = { check: async () => ({ decision: "unavailable" as const }) } as unknown as Guardian;
+  const workshop = new SpecWorkshop({ project, llm, guardian: unavailable, exampleSpecPath: SPEC });
+  const result = await workshop.draft(1);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.kept, true);
+  assert.equal(workshop.rejectedDraft()?.markdown, good);
+  assert.equal(workshop.rejectedDraft()?.rank, 3);
 });
 
 test("style : toutes les couleurs proposées respectent le contraste AA dans les deux thèmes", () => {
