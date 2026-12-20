@@ -127,6 +127,10 @@ export class Project {
   get specificationPath(): string {
     return join(this.inputsDir, "specification.md");
   }
+  /** Meilleure version refusée de la spécification, gardée pour un adulte (hors dépôt des entrants). */
+  get rejectedSpecificationPath(): string {
+    return join(this.root, "brouillons", "specification-non-validee.md");
+  }
   get designTokensPath(): string {
     return join(this.inputsDir, "design", "design-tokens.json");
   }

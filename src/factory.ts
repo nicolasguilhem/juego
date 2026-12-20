@@ -153,16 +153,33 @@ export class Factory {
 
   /** Fin de la phase 1 : rédaction contrôlée, carte d'identité, passage à la porte 1. */
   async specDraft(slug: string) {
+    return this.runSpecDraft(slug, false);
+  }
+
+  /** Espace parent : brouillon refusé gardé par la rédaction, avec ses remarques. */
+  specRejectedDraft(slug: string): { markdown: string; issues: string[] } | null {
+    const project = this.store.open(slug);
+    return this.workshops(project).spec.rejectedDraft() ?? null;
+  }
+
+  /** Espace parent : relance la rédaction à partir du brouillon refusé, en ne corrigeant que ses remarques. */
+  async specRepair(slug: string) {
+    return this.runSpecDraft(slug, true);
+  }
+
+  private async runSpecDraft(slug: string, fromRejected: boolean) {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
     const { spec } = this.workshops(project);
+    const seed = fromRejected ? spec.rejectedDraft() : undefined;
+    if (fromRejected && !seed) throw new Error("Aucun brouillon à corriger pour ce jeu.");
     return this.exclusiveTurn(slug, async () => {
       const sheet = spec.files.readSheet(SPEC_SLOTS);
       if (!isComplete(sheet, SPEC_SLOTS)) {
         const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
         return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
       }
-      const drafted = await spec.draft();
+      const drafted = await spec.draft(undefined, seed);
       if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
       const card = await spec.kidCard();
       this.applyEvent(project, { type: "specReady" });

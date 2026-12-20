@@ -227,7 +227,7 @@
         <input type="text" id="message" maxlength="1500" aria-label="Mon message">
         <button class="primary" id="send" type="button">Envoyer</button>
       </div>
-      <div class="row-actions"><button class="secondary" id="draft" type="button">J'ai fini, montre-moi !</button></div>
+      <div class="row-actions"><button class="secondary" id="draft" type="button">J'ai fini, montre-moi !</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
       <div class="loader" id="loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loader-text">Je travaille sur ton jeu…</span></div>
       <p class="error" id="chat-error" role="alert"></p>
     </div>
@@ -321,6 +321,18 @@
   <p id="error-text"></p>
   <details id="error-details" hidden><summary>Détails techniques (pour un adulte)</summary><pre id="error-technical"></pre></details>
   <div class="row-actions"><button class="primary" id="error-ok" type="button">D'accord</button></div>
+</dialog>
+
+<dialog id="rejected-dialog" aria-labelledby="rejected-title">
+  <h2 id="rejected-title">Brouillon refusé par les contrôles</h2>
+  <p id="rejected-empty" hidden>Aucun brouillon gardé pour ce jeu.</p>
+  <div id="rejected-body">
+    <p>Remarques restantes sur la meilleure version :</p>
+    <ul id="rejected-issues"></ul>
+    <details><summary>Voir le brouillon</summary><pre id="rejected-text" class="report"></pre></details>
+  </div>
+  <p class="error" id="rejected-error" role="alert"></p>
+  <div class="row-actions"><button class="primary" id="rejected-repair" type="button">Relancer la correction</button><button class="secondary" id="rejected-close" type="button">Fermer</button></div>
 </dialog>
 
 <dialog id="adult-dialog" aria-labelledby="adult-title">
@@ -782,7 +794,9 @@
 
   /** Suppression et reprise : visibles dans l'écran du jeu, uniquement pendant une session parent (ouverte via Configuration). */
   function renderGameParent() {
-    const p = currentProject();
+    const q = currentProject();
+    $("rejected-open").hidden = !(parentSession && q && q.phase === "specInterview");
+    const p = q;
     const box = $("game-parent");
     const show = currentView === "play" && Boolean(parentSession) && Boolean(p) && !creating;
     box.hidden = !show;
@@ -1053,6 +1067,37 @@
     gate: (e) => "Validation " + (e.approved === false ? "refusée" : "acceptée"), gameLaunched: () => "Partie lancée", gameClosed: () => "Partie terminée",
     feedbackApplied: () => "Améliorations choisies", paused: () => "Fabrication en pause", stepFailed: () => "Une étape a échoué", specRejected: () => "La fiche du jeu a été refusée par les contrôles",
   };
+
+  /* --- brouillon refusé (espace parent) --- */
+  $("rejected-open").addEventListener("click", async () => {
+    const project = currentProject();
+    $("rejected-error").textContent = "";
+    try {
+      const d = await api(`/api/parent/projets/${encodeURIComponent(project.slug)}/brouillon`, {});
+      $("rejected-empty").hidden = d.markdown !== null;
+      $("rejected-body").hidden = d.markdown === null;
+      $("rejected-repair").hidden = d.markdown === null;
+      $("rejected-issues").replaceChildren(...d.issues.map((t) => h("li", {}, t)));
+      $("rejected-text").textContent = d.markdown ?? "";
+      $("rejected-dialog").showModal();
+    } catch (e) { showError(e.message, []); }
+  });
+  $("rejected-close").addEventListener("click", () => $("rejected-dialog").close());
+  $("rejected-repair").addEventListener("click", async () => {
+    const project = currentProject();
+    $("rejected-dialog").close();
+    setAwaiting(true);
+    setLoader("Je corrige la fiche du jeu, ça prend un petit moment…");
+    document.body.classList.add("working");
+    try {
+      const r = await api(`/api/parent/projets/${encodeURIComponent(project.slug)}/brouillon/corriger`, {}, 600000);
+      if (!r.ok) showError(r.kidMessage ?? r.issues[0] ?? "La correction n'a pas abouti.", r.issues);
+    } catch (e) { showError("La correction n'a pas abouti.", [e.message]); }
+    setLoader("");
+    document.body.classList.remove("working");
+    setAwaiting(false);
+    refresh();
+  });
 
   /* --- câblage --- */
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));

@@ -244,6 +244,10 @@ export function startServer(
         need().resumeAfterAdult(slug);
         return { body: { ok: true } };
       }
+      if (parts[2] === "brouillon") {
+        if (parts[3] === "corriger") return { body: await need().specRepair(slug) };
+        return { body: need().specRejectedDraft(slug) ?? { markdown: null, issues: [] } };
+      }
       if (parts[2] === "supprimer") {
         need().store.remove(slug);
         return { body: { ok: true } };
