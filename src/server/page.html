@@ -14,8 +14,7 @@
     --sun: #FFC93C;
     --sun-deep: #8A5A00;
     --teal: #0F7C7C;
-    --belt: #2E3A57;
-    --done: #138A4E;
+        --done: #138A4E;
     --focus: #0F7C7C;
     --radius-big: 22px;
     --radius-small: 10px;
@@ -31,8 +30,7 @@
       --sun: #FFC93C;
       --sun-deep: #FFD873;
       --teal: #5CD0D0;
-      --belt: #0B1324;
-      --done: #57D68D;
+            --done: #57D68D;
       --focus: #5CD0D0;
     }
   }
@@ -51,25 +49,28 @@
   label.project { display: flex; gap: 0.5rem; align-items: center; font-weight: 600; }
   select { font: inherit; padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); min-height: 48px; }
 
-  /* Le tapis roulant : l'élément mémorable de la page. */
-  .belt-wrap { padding: 1rem clamp(1rem, 4vw, 3rem) 0; }
-  .belt { position: relative; list-style: none; margin: 0; padding: 0 0 2.25rem; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.5rem; }
-  .belt::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: 0.5rem; height: 1.25rem; border-radius: 999px;
-    background: repeating-linear-gradient(90deg, var(--belt) 0 18px, color-mix(in srgb, var(--belt) 70%, var(--sun)) 18px 22px);
-  }
-  body.working .belt::after { animation: roll 1.2s linear infinite; }
-  @keyframes roll { to { background-position: 44px 0; } }
-  .station { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; text-align: center; font-weight: 600; font-size: 0.95rem; color: var(--ink-soft); }
-  .machine { width: clamp(44px, 9vw, 72px); aspect-ratio: 1; border-radius: var(--radius-small); border: 3px solid var(--ink-soft); background: var(--paper); display: grid; place-items: center; font-size: 1.4rem; }
+  /* La frise : les étapes sont des cases, les validations des jalons (drapeaux), reliés par des flèches. */
+  .belt-wrap { padding: 1rem clamp(1rem, 4vw, 3rem) 0.5rem; }
+  .belt { --m: clamp(40px, 5.5vw, 56px); list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-start; }
+  .station { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; text-align: center; font-weight: 600; font-size: 0.95rem; line-height: 1.2; color: var(--ink-soft); }
+  .station.step { flex: 0 1 7.5rem; }
+  .station.milestone { flex: 0 0 4rem; font-size: 0.8rem; }
+  .machine { width: var(--m); aspect-ratio: 1; border-radius: var(--radius-small); border: 3px solid var(--ink-soft); background: var(--paper); display: grid; place-items: center; font-size: 1.4rem; }
+  .flag { height: var(--m); display: grid; place-items: center; font-size: 1.6rem; filter: grayscale(1); opacity: 0.6; }
   .station[data-status="done"] { color: var(--done); }
   .station[data-status="done"] .machine { border-color: var(--done); }
+  .station[data-status="done"] .flag { filter: none; opacity: 1; }
   .station[data-status="current"] { color: var(--ink); }
-  .station[data-status="current"] .machine { border-color: var(--sun-deep); background: var(--sun); color: #1F2A44; transform: translateY(-4px); }
-  .crate { position: absolute; bottom: 1.6rem; width: 28px; height: 22px; border-radius: 5px; background: var(--sun); border: 3px solid var(--sun-deep); transition: left 600ms cubic-bezier(.4,1.4,.6,1); }
+  .station[data-status="current"] .machine { border-color: var(--sun-deep); background: var(--sun); color: #1F2A44; }
+  .station[data-status="current"] .flag { filter: none; opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.2); } }
+  .arrow { flex: 1 1 0; min-width: 0.75rem; align-self: flex-start; margin: calc(var(--m) / 2 - 1.5px) 0.15rem 0; height: 3px; border-radius: 2px; background: var(--ink-soft); position: relative; }
+  .arrow::after { content: ""; position: absolute; right: -2px; top: -4.5px; border: 6px solid transparent; border-left: 9px solid var(--ink-soft); border-right: 0; }
+  .arrow[data-status="done"] { background: var(--done); }
+  .arrow[data-status="done"]::after { border-left-color: var(--done); }
 
   main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2rem); padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem; }
-  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .station span.name { font-size: 0.8rem; } }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .station span.name { font-size: 0.8rem; } .station.milestone .name { display: none; } }
   section { background: var(--paper); border-radius: var(--radius-big); padding: 1.25rem 1.5rem; }
   h2 { font-size: 1.35rem; margin: 0 0 0.75rem; }
   .now { font-size: clamp(1.3rem, 2.6vw, 1.7rem); font-weight: 700; margin: 0 0 1rem; max-width: 34ch; }
@@ -92,9 +93,8 @@
   .toggle input { width: 24px; height: 24px; }
   .empty { color: var(--ink-soft); }
   @media (prefers-reduced-motion: reduce) {
-    body.working .belt::after { animation: none; }
-    .crate, .progress > div { transition: none; }
-    .station[data-status="current"] .machine { transform: none; }
+    .progress > div { transition: none; }
+    .station[data-status="current"] .flag { animation: none; }
   }
 
   .panel { display: none; } .panel.visible { display: block; }
@@ -157,6 +157,26 @@
   .ok-text { color: var(--done); font-weight: 700; }
   button.danger { background: transparent; color: #B3261E; border-color: #B3261E; } @media (prefers-color-scheme: dark) { button.danger { color: #FFB4A9; border-color: #FFB4A9; } }
   .error { color: #B3261E; font-weight: 700; } @media (prefers-color-scheme: dark) { .error { color: #FFB4A9; } }
+  /* Bureau : la page tient dans un seul écran ; seuls le chat et la colonne « Mon jeu » défilent. */
+  @media (min-width: 761px) {
+    body { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    .view.visible { flex: 1; min-height: 0; overflow: auto; }
+    #view-play.visible { display: flex; flex-direction: column; overflow: hidden; }
+    #view-play main { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); padding-bottom: 1.5rem; }
+    #view-play main > section { min-height: 0; overflow-y: auto; }
+    #view-play main > section:first-child { display: flex; flex-direction: column; overflow: hidden; }
+    .panel.visible { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
+    .panel.visible > * { flex-shrink: 0; }
+    .panel.visible > .chat, .panel.visible > .feed, .panel.visible > iframe.mockups, .panel.visible > .card { flex: 1 1 0; min-height: 0; max-height: none; }
+    .panel.visible > .card { overflow-y: auto; align-content: start; }
+    #panel-chat.visible { overflow: hidden; }
+    iframe.mockups { height: auto; }
+    #view-play main > section:last-child { display: flex; flex-direction: column; }
+    #view-play main > section:last-child > * { flex-shrink: 0; }
+    #view-play main > section:last-child > .sheet { flex: 1 1 6rem; min-height: 6rem; overflow-y: auto; margin-bottom: 0.75rem; align-content: start; }
+    .now { margin-bottom: 0.5rem; font-size: 1.3rem; }
+    .belt-wrap { padding-top: 0.5rem; }
+  }
 </style>
 </head>
 <body>
@@ -322,7 +342,7 @@
 
 <script>
   const TOKEN = "__TOKEN__";
-  const ICONS = ["💡", "👍", "🎨", "👍", "🔧", "🎮"];
+  const ICONS = ["💡", "", "🎨", "", "🔧", "🎮"];
   const SLOT_LABELS = {
     idea: "Mon idée", goal: "Le but", turn: "Comment on joue", win: "Je gagne si…", lose: "Je perds si…", modes: "Les façons de jouer",
     levels: "Les niveaux", hidden: "Le secret", board: "Le plateau", examples: "Des exemples",
@@ -355,21 +375,27 @@
     const belt = $("belt");
     belt.innerHTML = "";
     const currentIndex = project ? stations.findIndex((s) => s.id === project.station) : -1;
+    const statusOf = (i) => (i < currentIndex ? "done" : i === currentIndex ? "current" : "todo");
     stations.forEach((s, i) => {
+      const milestone = s.id.startsWith("valide-");
       const li = document.createElement("li");
-      li.className = "station";
-      li.dataset.status = i < currentIndex ? "done" : i === currentIndex ? "current" : "todo";
+      li.className = "station " + (milestone ? "milestone" : "step");
+      li.dataset.status = statusOf(i);
       li.setAttribute("aria-label", `${s.label}, ${i < currentIndex ? "terminée" : i === currentIndex ? "en cours" : "à venir"}`);
       if (i === currentIndex) li.setAttribute("aria-current", "step");
-      li.innerHTML = `<span class="machine" aria-hidden="true">${ICONS[i] ?? "⚙️"}</span><span class="name"></span>`;
+      li.innerHTML = milestone
+        ? `<span class="flag" aria-hidden="true">🚩</span><span class="name"></span>`
+        : `<span class="machine" aria-hidden="true">${ICONS[i] ?? "⚙️"}</span><span class="name"></span>`;
       li.querySelector(".name").textContent = s.label;
       belt.appendChild(li);
+      if (i < stations.length - 1) {
+        const arrow = document.createElement("li");
+        arrow.className = "arrow";
+        arrow.dataset.status = statusOf(i);
+        arrow.setAttribute("aria-hidden", "true");
+        belt.appendChild(arrow);
+      }
     });
-    const crate = document.createElement("span");
-    crate.className = "crate";
-    crate.setAttribute("aria-hidden", "true");
-    crate.style.left = `calc(${currentIndex < 0 ? 0 : ((currentIndex + 0.5) / stations.length) * 100}% - 14px)`;
-    belt.appendChild(crate);
   }
 
   function renderChat(entries) {
