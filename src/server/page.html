@@ -430,7 +430,8 @@
     const lines = (technical ?? []).filter(Boolean);
     details.hidden = !(parentSession && lines.length > 0);
     $("error-technical").textContent = lines.join("\n");
-    details.open = false;
+    details.open = parentSession && lines.length > 0;
+    $("error-text").textContent = message + (!parentSession && lines.length > 0 ? " Un adulte peut voir la raison exacte dans la Configuration (accès parental)." : "");
     $("error-ok").onclick = () => $("error-dialog").close();
     if (!$("error-dialog").open) $("error-dialog").showModal();
   }
@@ -1050,7 +1051,7 @@
   const EVENT_LABELS = {
     phase: (e) => "Nouvelle étape : " + (PHASE_NAMES[e.phase] ?? e.phase ?? ""), stepMerged: () => "Une étape de fabrication est validée", build: () => "Une version du jeu est construite",
     gate: (e) => "Validation " + (e.approved === false ? "refusée" : "acceptée"), gameLaunched: () => "Partie lancée", gameClosed: () => "Partie terminée",
-    feedbackApplied: () => "Améliorations choisies", paused: () => "Fabrication en pause", stepFailed: () => "Une étape a échoué",
+    feedbackApplied: () => "Améliorations choisies", paused: () => "Fabrication en pause", stepFailed: () => "Une étape a échoué", specRejected: () => "La fiche du jeu a été refusée par les contrôles",
   };
 
   /* --- câblage --- */

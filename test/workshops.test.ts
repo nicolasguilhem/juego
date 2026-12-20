@@ -224,3 +224,10 @@ test("entretien : le Gardien ne bloque pas un message jugé seulement « hors p�
   assert.equal(turn.reply, "Top, on garde les pièges !");
   assert.equal(turn.guardian, undefined);
 });
+
+test("linter : « indices » au sens de positions de tableau est accepté, l'aide au joueur reste refusée", () => {
+  const base = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  assert.deepEqual(lintSpecification(`${base}\n## 12. Notes\n\nLes positions du chemin utilisent les indices \`0\` à \`23\`. Les indices de tableau commencent à zéro.\n`), []);
+  const bad = lintSpecification(`${base}\n## 12. Notes\n\nLe jeu donne des indices au joueur.\n`);
+  assert.equal(bad.filter((i) => i.code === "forbiddenTerm").length, 1);
+});

@@ -23,7 +23,8 @@ const FORBIDDEN_TERMS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\bsprites?\b|\bimages? bitmap\b|\bphotos?\b/i, reason: "images bitmap (architecture, section 7)" },
   // « son » est aussi un possessif (« son tour ») : on ne retient que le nom (« le son », « des sons »).
   { pattern: /\b(?:le|les|un|des|du|au|aux|ce|ces)\s+sons?\b|\bsons\b|\bsonores?\b|\bmusique\b|\bbruitages?\b/i, reason: "sons exclus de la v1" },
-  { pattern: /\bindices?\b/i, reason: "indices exclus de la v1" },
+  // « indice » désigne aussi la position dans un tableau (« indices 0 à 23 ») : on ne retient que l'aide au joueur.
+  { pattern: /\b(?:les?|des|un|une|aux?|d['’])\s*indices?\b(?!\s+(?:de\s+(?:tableau|liste|position|case)|`?\d))|\bindices?\s+(?:pour|au|aux)\s+(?:le\s+|les\s+)?joueurs?\b/i, reason: "indices exclus de la v1" },
   { pattern: /\bachats?\b|\bpublicit[ée]s?\b|\bcompte utilisateur\b/i, reason: "achats, publicité ou compte" },
   { pattern: /\btemps r[ée]el\b|\bphysique\b|\b3D\b/i, reason: "hors du périmètre technique (temps réel, physique, 3D)" },
 ];

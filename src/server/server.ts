@@ -289,7 +289,7 @@ class HttpError extends Error {
 function progressOf(factory: Factory, slug: string, running: boolean, parent: boolean) {
   const project = factory.store.open(slug);
   const meta = project.readMeta();
-  const shown = new Set(["phase", "stepMerged", "build", "gate", "gameLaunched", "gameClosed", "feedbackApplied", "paused", "stepFailed"]);
+  const shown = new Set(["phase", "stepMerged", "build", "gate", "gameLaunched", "gameClosed", "feedbackApplied", "paused", "stepFailed", "specRejected"]);
   const events = project
     .readJournal()
     .filter((entry) => shown.has(entry.kind))
