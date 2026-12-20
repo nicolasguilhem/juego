@@ -159,6 +159,8 @@
   .projects .tile-version { margin-top: auto; color: var(--ink-soft); }
   .projects .tile-new button { border-style: dashed; align-items: center; justify-content: center; font-size: 1.2rem; }
   button.back { min-height: 44px; padding-block: 0.25rem; }
+  header { flex-wrap: nowrap; } header .tabs { margin-left: auto; flex-wrap: nowrap; }
+  button.home { background: none; border: 0; padding: 0; min-height: 44px; color: inherit; font: inherit; font-weight: 800; cursor: pointer; }
   header .game-name { font-size: clamp(1.3rem, 2.5vw, 1.8rem); font-weight: 800; margin: 0; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .steps li { padding: 0.3rem 0.8rem; border-radius: 999px; border: 2px solid var(--ink-soft); font-size: 0.95rem; }
@@ -192,11 +194,11 @@
 </head>
 <body>
 <header>
-  <button type="button" class="secondary back" id="back" hidden>← Mes jeux</button>
-  <h1 id="title">Juego</h1>
+  <h1><button type="button" class="home" id="title" title="Retour à mes jeux">Juego</button></h1>
+  <span class="game-name" id="context" hidden></span>
+  <button type="button" class="secondary back" id="back" hidden>← Retour à mes jeux</button>
 <nav class="tabs" role="tablist" aria-label="Les pages de juego" id="tabs">
   <button type="button" role="tab" data-view="start" id="tab-start" hidden>Démarrage</button>
-  <button type="button" role="tab" data-view="projects">Mes jeux</button>
   <button type="button" role="tab" data-view="config" class="parent">Configuration</button>
 </nav>
   <select id="project" hidden aria-hidden="true" tabindex="-1"></select>
@@ -718,7 +720,9 @@
     try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
     catch (e) { $("new-error").textContent = e.message; }
   });
-  $("back").addEventListener("click", () => { creating = false; showView("projects"); });
+  const goHome = () => { creating = false; showView("projects"); };
+  $("back").addEventListener("click", goHome);
+  $("title").addEventListener("click", goHome);
   $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
@@ -769,9 +773,10 @@
   function updateHeader() {
     const inGame = currentView === "play";
     const p = currentProject();
-    $("back").hidden = !inGame;
-    $("title").textContent = inGame ? (creating || !p ? "Nouveau jeu" : p.name) : "Juego";
-    $("title").className = inGame ? "game-name" : "";
+    const inConfig = currentView === "config";
+    $("back").hidden = !(inGame || inConfig);
+    $("context").hidden = !(inGame || inConfig);
+    $("context").textContent = inConfig ? "Configuration" : (creating || !p ? "Nouveau jeu" : p.name);
   }
 
   /** Suppression et reprise : visibles dans l'écran du jeu, uniquement pendant une session parent (ouverte via Configuration). */
