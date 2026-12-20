@@ -44,9 +44,9 @@
     background: var(--sky);
   }
   :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
-  header { padding: 1.5rem clamp(1rem, 4vw, 3rem) 0.5rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
-  h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.1; margin: 0; letter-spacing: -0.01em; }
-  label.project { display: flex; gap: 0.5rem; align-items: center; font-weight: 600; }
+  header { padding: 0.5rem clamp(1rem, 4vw, 3rem); display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; }
+  h1 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.1; margin: 0; letter-spacing: -0.01em; }
+  label.project { margin-left: auto; display: flex; gap: 0.5rem; align-items: center; font-weight: 600; }
   select { font: inherit; padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); min-height: 48px; }
 
   /* La frise : les étapes sont des cases, les validations des jalons (drapeaux), reliés par des flèches. */
@@ -128,8 +128,8 @@
   dialog::backdrop { background: rgba(10, 20, 40, 0.55); }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
 
-  .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem clamp(1rem, 4vw, 3rem) 0; }
-  .tabs button { min-height: 48px; background: var(--paper); color: var(--ink); border: 3px solid var(--ink-soft); font-size: 1rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .tabs button { min-height: 40px; padding-block: 0.25rem; background: var(--paper); color: var(--ink); border: 3px solid var(--ink-soft); font-size: 1rem; }
   .tabs button[aria-selected=true] { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); }
   .tabs button.parent::before { content: "🔒 "; }
   .tabs button.parent.open::before { content: "🔓 "; }
@@ -182,18 +182,16 @@
 <body>
 <header>
   <h1>Juego</h1>
-  <label class="project">Mon jeu
-    <select id="project"></select>
-  </label>
-</header>
-
 <nav class="tabs" role="tablist" aria-label="Les pages de juego" id="tabs">
   <button type="button" role="tab" data-view="start" id="tab-start" hidden>Démarrage</button>
   <button type="button" role="tab" data-view="play">Jouer</button>
   <button type="button" role="tab" data-view="projects">Mes jeux</button>
   <button type="button" role="tab" data-view="config" class="parent">Configuration</button>
-  <button type="button" role="tab" data-view="check" class="parent">Vérification</button>
 </nav>
+  <label class="project">Jeu courant
+    <select id="project"></select>
+  </label>
+</header>
 
 <div class="view" id="view-play">
 <div class="belt-wrap">
@@ -267,7 +265,6 @@
       <button class="secondary" id="new" type="button">Inventer un nouveau jeu</button>
     </div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
-    <label class="toggle"><input type="checkbox" id="details"> Voir les détails techniques</label>
   </section>
 </main>
 </div>
@@ -296,24 +293,20 @@
         <div class="row-actions"><button class="primary" id="config-save" type="button">Enregistrer</button><button class="secondary" id="parent-lock" type="button">Verrouiller l'espace parent</button></div>
         <p class="error" id="config-error" role="alert"></p><p class="ok-text" id="config-ok" role="status"></p>
       </section>
-      <section><h2>Code parent</h2>
-        <div class="grid2"><label class="field">Code actuel<input type="password" id="code-old" autocomplete="off"></label><label class="field">Nouveau code<input type="password" id="code-new" autocomplete="off"></label></div>
-        <div class="row-actions"><button class="secondary" id="code-change" type="button">Changer le code</button></div><p class="error" id="code-change-error" role="alert"></p>
-      </section>
-    </div>
-  </div>
-</div>
-
-<div class="view" id="view-check">
-  <div class="page">
-    <section id="check-lock" hidden></section>
-    <div id="check-content" hidden>
-      <section><h2>Vérification de juego</h2>
+      <section id="check-section"><h2>Vérification de juego</h2>
         <p>Teste que tout ce dont juego a besoin est en place : outils, atelier sécurisé, clés des fournisseurs.</p>
         <div class="row-actions"><button class="primary" id="check-run" type="button">Lancer la vérification</button><button class="secondary" id="check-install" type="button">Confier les clés à l'atelier</button></div>
         <ul class="checks" id="check-list" aria-live="polite"></ul>
         <p class="error" id="check-error" role="alert"></p><p id="check-summary" class="ok-text" role="status"></p>
         <div class="row-actions"><button class="primary" id="check-play" type="button" hidden>Tout est prêt : commencer à jouer</button></div>
+      </section>
+      <section><h2>Affichage</h2>
+        <label class="toggle"><input type="checkbox" id="details"> Voir les détails techniques</label>
+        <p class="empty">Ajoute, sous les messages de fabrication, ce que fait l'agent et le détail des contrôles.</p>
+      </section>
+      <section><h2>Code parent</h2>
+        <div class="grid2"><label class="field">Code actuel<input type="password" id="code-old" autocomplete="off"></label><label class="field">Nouveau code<input type="password" id="code-new" autocomplete="off"></label></div>
+        <div class="row-actions"><button class="secondary" id="code-change" type="button">Changer le code</button></div><p class="error" id="code-change-error" role="alert"></p>
       </section>
     </div>
   </div>
@@ -699,13 +692,18 @@
     catch (e) { $("new-error").textContent = e.message; }
   });
   $("project").addEventListener("change", () => { creating = false; refresh(); });
-  $("details").addEventListener("change", (ev) => document.body.classList.toggle("details", ev.target.checked));
+  function applyDetails() {
+    const on = Boolean(parentSession) && localStorage.getItem("juego.details") === "1";
+    document.body.classList.toggle("details", on);
+    $("details").checked = localStorage.getItem("juego.details") === "1";
+  }
+  $("details").addEventListener("change", (ev) => { localStorage.setItem("juego.details", ev.target.checked ? "1" : "0"); applyDetails(); });
 
 
   /* ---------- Application : onglets, espace parent, configuration, vérification, avancement ---------- */
   const appState = { configured: false, parentCodeSet: false };
   const PHASE_NAMES = { specInterview: "Entretien sur l'idée", specGate: "Validation de l'idée", designInterview: "Entretien sur le style", designGate: "Validation du style", implementing: "Fabrication", needsAdult: "Besoin d'un adulte", playtest: "Test du jeu", feedback: "Retours et améliorations", done: "Terminé" };
-  const VIEWS = ["start", "play", "projects", "config", "check"];
+  const VIEWS = ["start", "play", "projects", "config"];
   let currentView = "play", selectedProject = null;
 
   function h(tag, attrs, ...kids) {
@@ -726,6 +724,7 @@
   }
 
   function updateTabs() {
+    applyDetails();
     document.querySelectorAll("#tabs button").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.view === currentView));
       if (b.classList.contains("parent")) b.classList.toggle("open", Boolean(parentSession));
@@ -739,15 +738,15 @@
     if (view === "start") renderStart();
     if (view === "play") refresh();
     if (view === "projects") renderProjects();
-    if (view === "config") guard("config", loadConfigForm);
-    if (view === "check") guard("check", () => { $("check-play").hidden = true; });
+    if (view === "config") guard("config", () => { resetCheck(); return loadConfigForm(); });
   }
 
   /* --- verrou parent --- */
   function lockParent() {
     parentSession = null;
+    applyDetails();
     updateTabs();
-    if (currentView === "config" || currentView === "check") showView(currentView);
+    if (currentView === "config") showView(currentView);
     if (currentView === "projects") renderProjectDetail();
   }
 
@@ -816,7 +815,7 @@
       section.append(h("p", {}, "Étape 2 sur 3. Un adulte configure les fournisseurs de modèles et les réglages de l'atelier."),
         h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => showView("config") }, "Configurer juego")));
     } else {
-      section.append(h("p", {}, "Étape 3 sur 3. Vérifions que tout fonctionne."), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => showView("check") }, "Vérifier juego")));
+      section.append(h("p", {}, "Étape 3 sur 3. Vérifions que tout fonctionne."), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => goCheck() }, "Vérifier juego")));
     }
   }
 
@@ -908,7 +907,7 @@
       $("config-ok").textContent = "Configuration enregistrée.";
       renderConfigForm();
       if (!$("config-ok").nextElementSibling || !document.getElementById("config-next")) {
-        $("config-ok").after(h("button", { id: "config-next", class: "primary", type: "button", onclick: () => showView("check") }, "Vérifier juego"));
+        $("config-ok").after(h("button", { id: "config-next", class: "primary", type: "button", onclick: () => goCheck() }, "Vérifier juego"));
       }
     } catch (e) { $("config-error").textContent = e.message; }
   }
@@ -925,6 +924,15 @@
     [/^gabarit/, "Le dossier template/flutter est introuvable : réinstalle juego."],
     [/^compilation:/, "Installe les outils de compilation demandés par « flutter doctor »."],
   ];
+
+  function resetCheck() {
+    $("check-error").textContent = ""; $("check-summary").textContent = ""; $("check-play").hidden = true; $("check-list").replaceChildren();
+  }
+
+  async function goCheck() {
+    await showView("config");
+    $("check-section").scrollIntoView({ block: "start" });
+  }
 
   async function runCheck() {
     $("check-error").textContent = ""; $("check-summary").textContent = ""; $("check-play").hidden = true;

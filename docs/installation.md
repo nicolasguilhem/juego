@@ -102,7 +102,7 @@ Sans configuration, l'application démarre quand même et guide l'adulte :
 
 1. **Code parent** : l'adulte choisit un code (4 caractères ou plus). Il est stocké haché (scrypt, sel aléatoire) dans `~/.juego/parent.json` (variable `JUEGO_CODE_PARENT` pour un autre emplacement) ; il ne peut pas être redéfini sans connaître l'ancien. Après 5 erreurs consécutives, les essais sont bloqués 30 secondes, durée doublée à chaque nouvelle série.
 2. **Configuration** : onglet « Configuration » (fournisseurs, niveaux de modèles, rôles, limites, réglages de l'atelier). Le formulaire écrit `~/.juego/config.json` ; les clés restent dans des variables d'environnement, le formulaire n'en demande que le nom.
-3. **Vérification** : onglet « Vérification » (équivalent de `juego diagnostic` et `juego installer`, avec l'action corrective de chaque point en échec).
+3. **Vérification** : section « Vérification » de l'onglet « Configuration » (équivalent de `juego diagnostic` et `juego installer`, avec l'action corrective de chaque point en échec).
 
 Variable d'environnement : les clés doivent être définies dans l'environnement du processus qui lance juego, y compris pour les lanceurs double-clic.
 

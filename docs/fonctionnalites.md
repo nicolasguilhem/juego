@@ -62,6 +62,6 @@ Voir [l'architecture](architecture.md#flux-de-fabrication-phase-5). Côté enfan
 
 ## Application dans le navigateur
 
-Cinq onglets : **Démarrage** (visible tant que le code parent ou la configuration manquent), **Jouer** (le parcours de l'enfant), **Mes jeux** (liste des projets et avancement : stations, étapes validées, versions construites, derniers événements), **Configuration** et **Vérification**.
+Quatre onglets : **Démarrage** (visible tant que le code parent ou la configuration manquent), **Jouer** (le parcours de l'enfant), **Mes jeux** (liste des projets et avancement : stations, étapes validées, versions construites, derniers événements), **Configuration** (réglages, vérification de l'installation, détails techniques, code parent).
 
-Les onglets Configuration et Vérification, la reprise après blocage, la suppression d'un projet et le rapport technique d'un blocage exigent le code parent. La session parent est en mémoire : elle se verrouille après 10 minutes d'inactivité, au bouton « Verrouiller » ou au redémarrage de juego. Aux portes de validation et au choix des améliorations, « Un adulte est là » demande le code ; sans lui, la présence n'est pas consignée comme réelle dans le journal.
+L'onglet Configuration, la reprise après blocage, la suppression d'un projet et le rapport technique d'un blocage exigent le code parent. La session parent est en mémoire : elle se verrouille après 10 minutes d'inactivité, au bouton « Verrouiller » ou au redémarrage de juego. Aux portes de validation et au choix des améliorations, « Un adulte est là » demande le code ; sans lui, la présence n'est pas consignée comme réelle dans le journal.

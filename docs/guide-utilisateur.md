@@ -39,7 +39,7 @@ Touche « Jouer à mon jeu ». Quand tu as fini, ferme le jeu et réponds au pet
 - Votre présence est demandée à chaque porte de validation et au choix des améliorations. Elle n'est pas bloquante, mais elle est consignée dans le journal du projet.
 - Quand juego demande « Un adulte est là », tapez le code parent : c'est ce code qui valide votre présence.
 - Si juego affiche « Appelle un adulte » pendant la fabrication, ouvrez l'onglet « Mes jeux » (bouton « Je suis un adulte »), déverrouillez l'espace parent et lisez le rapport. Après correction (configuration, clé, budget), touchez « Reprendre la fabrication » puis relancez la fabrication depuis l'onglet « Jouer ». La ligne de commande reste possible : `npm run juego -- reprendre <projet>`.
-- L'onglet « Configuration » modifie les fournisseurs et les réglages ; l'onglet « Vérification » teste l'installation.
+- L'onglet « Configuration » modifie les fournisseurs et les réglages, teste l'installation (section « Vérification ») et active l'affichage des détails techniques.
 - Si juego signale qu'un message de l'enfant évoque une détresse, prenez le temps d'en parler avec lui. Juego n'est pas un interlocuteur pour ces sujets.
 - Les projets sont dans `~/Juego/projets/<projet>/` : entrants versionnés, code source du jeu (`source/`, dépôt git avec une étiquette par étape), exécutables (`builds/`), conversations et journal.
 - La boîte à idées (`entrants/idees-plus-tard.md`) garde tout ce que l'enfant a demandé et que juego ne sait pas encore faire.
