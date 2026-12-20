@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type CommandRunner, runChecked } from "./runner.ts";
 
 /**
- * Accès git de l'usine. Chaque commande désactive les hooks : un hook écrit
+ * Accès git de juego. Chaque commande désactive les hooks : un hook écrit
  * par l'agent dans un dépôt ne doit jamais s'exécuter sur la machine hôte.
  */
 export class Git {
@@ -14,7 +14,7 @@ export class Git {
     private readonly runner: CommandRunner,
     readonly repoDir: string,
   ) {
-    this.emptyHooksDir = join(tmpdir(), "usine-hooks-vides");
+    this.emptyHooksDir = join(tmpdir(), "juego-hooks-vides");
     mkdirSync(this.emptyHooksDir, { recursive: true });
   }
 
@@ -27,9 +27,9 @@ export class Git {
       "-c",
       "protocol.file.allow=always",
       "-c",
-      "user.name=Usine a jeux",
+      "user.name=Juego",
       "-c",
-      "user.email=usine@localhost",
+      "user.email=juego@localhost",
       "-c",
       "commit.gpgsign=false",
       "-C",
@@ -104,7 +104,7 @@ export class Git {
 
   /** Crée un arbre de travail temporaire en lecture pour inspecter une révision. */
   async addWorktree(ref: string): Promise<string> {
-    const dir = join(tmpdir(), `usine-inspection-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const dir = join(tmpdir(), `juego-inspection-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     await this.git(["worktree", "add", "-q", "--detach", dir, ref]);
     return dir;
   }

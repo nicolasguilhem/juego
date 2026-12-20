@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>L'usine à jeux</title>
+<title>Juego</title>
 <style>
   :root {
     color-scheme: light;
@@ -126,17 +126,55 @@
   dialog { border: none; border-radius: var(--radius-big); padding: 1.5rem; max-width: 30rem; background: var(--paper); color: var(--ink); }
   dialog::backdrop { background: rgba(10, 20, 40, 0.55); }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem clamp(1rem, 4vw, 3rem) 0; }
+  .tabs button { min-height: 48px; background: var(--paper); color: var(--ink); border: 3px solid var(--ink-soft); font-size: 1rem; }
+  .tabs button[aria-selected=true] { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); }
+  .tabs button.parent::before { content: "🔒 "; }
+  .tabs button.parent.open::before { content: "🔓 "; }
+  .view { display: none; } .view.visible { display: block; }
+  .page { padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem; display: grid; gap: 1rem; max-width: 70rem; }
+  .page section { display: grid; gap: 0.75rem; align-content: start; }
+  .field { display: grid; gap: 0.25rem; font-weight: 600; }
+  .field small { font-weight: 400; color: var(--ink-soft); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; padding: 0.6rem; border: 2px solid var(--sky); border-radius: var(--radius-small); }
+  .row > * { flex: 1 1 10rem; }
+  .row > button { flex: 0 0 auto; }
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .checks li { padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--sky); }
+  .checks li.ok { border-color: var(--done); } .checks li.ko { border-color: #B3261E; }
+  .checks .hint { display: block; color: var(--ink-soft); font-size: 0.95rem; }
+  .projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+  .projects button { width: 100%; text-align: left; border-radius: var(--radius-small); min-height: 56px; background: var(--paper); color: var(--ink); border: 3px solid var(--sky); font-weight: 600; }
+  .projects button[aria-pressed=true] { border-color: var(--teal); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .steps li { padding: 0.3rem 0.8rem; border-radius: 999px; border: 2px solid var(--ink-soft); font-size: 0.95rem; }
+  .steps li[data-status=done] { border-color: var(--done); color: var(--done); }
+  .steps li[data-status=current] { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); }
+  pre.report { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: 0.75rem; border-radius: var(--radius-small); background: var(--sky); font-size: 0.9rem; }
+  .ok-text { color: var(--done); font-weight: 700; }
+  button.danger { background: transparent; color: #B3261E; border-color: #B3261E; } @media (prefers-color-scheme: dark) { button.danger { color: #FFB4A9; border-color: #FFB4A9; } }
   .error { color: #B3261E; font-weight: 700; } @media (prefers-color-scheme: dark) { .error { color: #FFB4A9; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>L'usine à jeux</h1>
+  <h1>Juego</h1>
   <label class="project">Mon jeu
     <select id="project"></select>
   </label>
 </header>
 
+<nav class="tabs" role="tablist" aria-label="Les pages de juego" id="tabs">
+  <button type="button" role="tab" data-view="start" id="tab-start" hidden>Démarrage</button>
+  <button type="button" role="tab" data-view="play">Jouer</button>
+  <button type="button" role="tab" data-view="projects">Mes jeux</button>
+  <button type="button" role="tab" data-view="config" class="parent">Configuration</button>
+  <button type="button" role="tab" data-view="check" class="parent">Vérification</button>
+</nav>
+
+<div class="view" id="view-play">
 <div class="belt-wrap">
   <ol class="belt" id="belt" aria-label="Les étapes de fabrication de ton jeu"></ol>
 </div>
@@ -144,7 +182,7 @@
 <main>
   <section aria-labelledby="work-title">
     <h2 id="work-title">Le chef d'atelier</h2>
-    <p class="now" id="now" aria-live="polite">Bienvenue à l'usine !</p>
+    <p class="now" id="now" aria-live="polite">Bienvenue à juego !</p>
 
     <div class="panel" id="panel-new">
       <p>Comment s'appelle ton nouveau jeu ? Tu pourras changer d'avis plus tard.</p>
@@ -153,7 +191,7 @@
     </div>
 
     <div class="panel" id="panel-chat">
-      <ol class="chat" id="chat" aria-live="polite" aria-label="Discussion avec l'usine"></ol>
+      <ol class="chat" id="chat" aria-live="polite" aria-label="Discussion avec juego"></ol>
       <div class="quick" id="quick"></div>
       <div class="composer">
         <input type="text" id="message" maxlength="1500" aria-label="Mon message">
@@ -181,7 +219,7 @@
 
     <div class="panel" id="panel-feed">
       <div class="progress" role="progressbar" aria-label="Avancement de la fabrication" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
-      <ol class="feed" id="feed" aria-label="Ce que fait l'usine"></ol>
+      <ol class="feed" id="feed" aria-label="Ce que fait juego"></ol>
     </div>
 
     <div class="panel" id="panel-survey">
@@ -207,15 +245,71 @@
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
       <button class="secondary" id="new" type="button">Inventer un nouveau jeu</button>
     </div>
-    <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">L'usine a besoin d'aide pour continuer.</p></div>
+    <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
     <label class="toggle"><input type="checkbox" id="details"> Voir les détails techniques</label>
   </section>
 </main>
+</div>
+
+<div class="view" id="view-start"><div class="page" id="start-box"></div></div>
+
+<div class="view" id="view-projects">
+  <div class="page">
+    <section aria-labelledby="proj-title"><h2 id="proj-title">Mes jeux</h2><ul class="projects" id="proj-list"></ul><p class="empty" id="proj-empty" hidden>Aucun jeu pour l'instant.</p></section>
+    <section aria-labelledby="prog-title" id="proj-detail" hidden>
+      <h2 id="prog-title">Où en est mon jeu ?</h2>
+      <ol class="steps" id="prog-steps" aria-label="Les stations"></ol>
+      <p id="prog-summary"></p>
+      <h3>Versions du jeu</h3><ul id="prog-builds"></ul>
+      <h3>Ce qui s'est passé</h3><ol class="feed" id="prog-events"></ol>
+      <div id="prog-parent"></div>
+    </section>
+  </div>
+</div>
+
+<div class="view" id="view-config">
+  <div class="page">
+    <section id="config-lock" hidden></section>
+    <div id="config-content" hidden>
+      <section><h2>Configuration de juego</h2><p class="empty" id="config-path"></p><div id="config-form"></div>
+        <div class="row-actions"><button class="primary" id="config-save" type="button">Enregistrer</button><button class="secondary" id="parent-lock" type="button">Verrouiller l'espace parent</button></div>
+        <p class="error" id="config-error" role="alert"></p><p class="ok-text" id="config-ok" role="status"></p>
+      </section>
+      <section><h2>Code parent</h2>
+        <div class="grid2"><label class="field">Code actuel<input type="password" id="code-old" autocomplete="off"></label><label class="field">Nouveau code<input type="password" id="code-new" autocomplete="off"></label></div>
+        <div class="row-actions"><button class="secondary" id="code-change" type="button">Changer le code</button></div><p class="error" id="code-change-error" role="alert"></p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="view" id="view-check">
+  <div class="page">
+    <section id="check-lock" hidden></section>
+    <div id="check-content" hidden>
+      <section><h2>Vérification de juego</h2>
+        <p>Teste que tout ce dont juego a besoin est en place : outils, atelier sécurisé, clés des fournisseurs.</p>
+        <div class="row-actions"><button class="primary" id="check-run" type="button">Lancer la vérification</button><button class="secondary" id="check-install" type="button">Confier les clés à l'atelier</button></div>
+        <ul class="checks" id="check-list" aria-live="polite"></ul>
+        <p class="error" id="check-error" role="alert"></p><p id="check-summary" class="ok-text" role="status"></p>
+        <div class="row-actions"><button class="primary" id="check-play" type="button" hidden>Tout est prêt : commencer à jouer</button></div>
+      </section>
+    </div>
+  </div>
+</div>
 
 <dialog id="adult-dialog" aria-labelledby="adult-title">
   <h2 id="adult-title">Appelle un adulte</h2>
   <p>C'est le moment de montrer ton travail à un adulte, pour regarder ensemble avant de décider.</p>
   <div class="row-actions"><button class="primary" id="adult-yes" type="button">Un adulte est là</button><button class="secondary" id="adult-no" type="button">Je continue tout seul</button></div>
+</dialog>
+
+<dialog id="code-dialog" aria-labelledby="code-title">
+  <h2 id="code-title">Code parent</h2>
+  <p>Un adulte doit taper le code parent.</p>
+  <input type="password" id="code-input" autocomplete="off" aria-label="Code parent">
+  <p class="error" id="code-error" role="alert"></p>
+  <div class="row-actions"><button class="primary" id="code-ok" type="button">Valider</button><button class="secondary" id="code-cancel" type="button">Annuler</button></div>
 </dialog>
 
 <dialog id="reason-dialog" aria-labelledby="reason-title">
@@ -239,10 +333,16 @@
   const currentSlug = () => $("project").value;
   const currentProject = () => projects.find((p) => p.slug === currentSlug());
 
+  let parentSession = null, lastParentUse = 0;
+  const IDLE_MS = 10 * 60 * 1000;
+
   async function api(path, body) {
-    const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Usine-Token": TOKEN }, body: JSON.stringify(body) });
+    const headers = parentSession ? { "X-Juego-Parent": parentSession } : {};
+    const res = await fetch(path, body === undefined ? { headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Juego-Token": TOKEN }, body: JSON.stringify(body) });
     const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+    if (res.status === 401 && path.startsWith("/api/parent/") && !path.endsWith("/connexion")) lockParent();
     if (!res.ok) throw new Error((data && data.error) || data || "Erreur");
+    if (parentSession) lastParentUse = Date.now();
     return data;
   }
 
@@ -380,7 +480,7 @@
     designInterview: "Choisissons le style de ton jeu !",
     designGate: "Voici à quoi ton jeu va ressembler. Ça te plaît ?",
     implementing: "Tout est prêt pour fabriquer ton jeu !",
-    needsAdult: "L'usine a besoin d'un adulte pour continuer.",
+    needsAdult: "Juego a besoin d'un adulte pour continuer.",
     playtest: "Ton jeu est prêt ! Joue avec, puis dis-moi ce que tu en penses.",
     feedback: "Alors, ton jeu t'a plu ?",
     done: "Bravo, ton jeu est terminé ! 🎉",
@@ -389,6 +489,7 @@
   async function refresh() {
     const data = await api("/api/projets");
     stations = data.stations; projects = data.projects;
+    appState.configured = data.configured !== false;
     const select = $("project");
     const previous = select.value;
     select.innerHTML = "";
@@ -397,7 +498,7 @@
     const project = currentProject();
     renderBelt(project);
     renderActions(project);
-    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à l'usine ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
+    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
     snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     const phase = snapshot.meta.state.phase;
     $("now").textContent = NOW[phase] ?? "";
@@ -450,7 +551,7 @@
 
   function askAdultThen(callback) {
     const dialog = $("adult-dialog");
-    $("adult-yes").onclick = () => { adultPresent = true; dialog.close(); callback(); };
+    $("adult-yes").onclick = async () => { dialog.close(); adultPresent = await ensureParent().then(() => true, () => false); callback(); };
     $("adult-no").onclick = () => { adultPresent = false; dialog.close(); callback(); };
     dialog.showModal();
   }
@@ -549,9 +650,327 @@
   $("project").addEventListener("change", () => { creating = false; refresh(); });
   $("details").addEventListener("change", (ev) => document.body.classList.toggle("details", ev.target.checked));
 
+
+  /* ---------- Application : onglets, espace parent, configuration, vérification, avancement ---------- */
+  const appState = { configured: false, parentCodeSet: false };
+  const PHASE_NAMES = { specInterview: "Entretien sur l'idée", specGate: "Validation de l'idée", designInterview: "Entretien sur le style", designGate: "Validation du style", implementing: "Fabrication", needsAdult: "Besoin d'un adulte", playtest: "Test du jeu", feedback: "Retours et améliorations", done: "Terminé" };
+  const VIEWS = ["start", "play", "projects", "config", "check"];
+  let currentView = "play", selectedProject = null;
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) { if (k === "class") el.className = v; else if (k in el && k !== "list") el[k] = v; else el.setAttribute(k, v); }
+    for (const kid of kids) el.append(kid);
+    return el;
+  }
+  const field = (label, input, hint) => h("label", { class: "field" }, label, input, ...(hint ? [h("small", {}, hint)] : []));
+
+  async function loadState() {
+    const st = await api("/api/etat");
+    appState.configured = st.configured; appState.parentCodeSet = st.parentCodeSet;
+    if (!st.parentUnlocked) parentSession = null;
+    const incomplete = !appState.configured || !appState.parentCodeSet;
+    $("tab-start").hidden = !incomplete;
+    return incomplete;
+  }
+
+  function updateTabs() {
+    document.querySelectorAll("#tabs button").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.view === currentView));
+      if (b.classList.contains("parent")) b.classList.toggle("open", Boolean(parentSession));
+    });
+  }
+
+  async function showView(view) {
+    currentView = view;
+    for (const v of VIEWS) $("view-" + v).classList.toggle("visible", v === view);
+    updateTabs();
+    if (view === "start") renderStart();
+    if (view === "play") refresh();
+    if (view === "projects") renderProjects();
+    if (view === "config") guard("config", loadConfigForm);
+    if (view === "check") guard("check", () => { $("check-play").hidden = true; });
+  }
+
+  /* --- verrou parent --- */
+  function lockParent() {
+    parentSession = null;
+    updateTabs();
+    if (currentView === "config" || currentView === "check") showView(currentView);
+    if (currentView === "projects") renderProjectDetail();
+  }
+
+  async function ensureParent() {
+    if (parentSession) {
+      const st = await api("/api/etat");
+      if (st.parentUnlocked) return;
+      parentSession = null;
+    }
+    if (!appState.parentCodeSet) throw new Error("Le code parent n'est pas encore choisi.");
+    const dialog = $("code-dialog");
+    $("code-input").value = ""; $("code-error").textContent = "";
+    dialog.showModal(); $("code-input").focus();
+    return new Promise((resolve, reject) => {
+      const submit = async () => {
+        try {
+          const r = await api("/api/parent/connexion", { code: $("code-input").value });
+          parentSession = r.session; lastParentUse = Date.now(); dialog.close(); updateTabs(); resolve();
+        } catch (e) { $("code-error").textContent = e.message; $("code-input").select(); }
+      };
+      $("code-ok").onclick = submit;
+      $("code-input").onkeydown = (ev) => { if (ev.key === "Enter") submit(); };
+      $("code-cancel").onclick = () => { dialog.close(); reject(new Error("annulé")); };
+    });
+  }
+
+  function lockForm(box, after) {
+    box.replaceChildren();
+    box.hidden = false;
+    if (!appState.parentCodeSet) { box.append(h("h2", {}, "Espace parent"), h("p", {}, "Choisis d'abord le code parent dans l'onglet Démarrage.")); return; }
+    const input = h("input", { type: "password", autocomplete: "off" });
+    const error = h("p", { class: "error", role: "alert" });
+    const go = async () => {
+      try { const r = await api("/api/parent/connexion", { code: input.value }); parentSession = r.session; lastParentUse = Date.now(); updateTabs(); after(); }
+      catch (e) { error.textContent = e.message; }
+    };
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
+    box.append(h("h2", {}, "Espace parent"), h("p", {}, "Cette page est réservée aux adultes. Tape le code parent."), field("Code parent", input), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: go }, "Déverrouiller")), error);
+    box.hidden = false;
+  }
+
+  function guard(view, loader) {
+    const lock = $(view + "-lock"), content = $(view + "-content");
+    if (parentSession) { lock.hidden = true; content.hidden = false; Promise.resolve(loader()).catch((e) => { const err = content.querySelector(".error"); if (err) err.textContent = e.message; }); }
+    else { content.hidden = true; lockForm(lock, () => showView(view)); }
+  }
+
+  /* --- démarrage --- */
+  function renderStart() {
+    const box = $("start-box");
+    box.replaceChildren();
+    const section = h("section", {}, h("h2", {}, "Bienvenue à juego !"));
+    box.append(section);
+    if (!appState.parentCodeSet) {
+      const a = h("input", { type: "password", autocomplete: "off" }), b = h("input", { type: "password", autocomplete: "off" });
+      const setup = h("input", { type: "text", autocomplete: "off" });
+      const error = h("p", { class: "error", role: "alert" });
+      section.append(h("p", {}, "Étape 1 sur 3. Un adulte choisit le code parent. Il protège la configuration et les validations de l'enfant : à retenir !"),
+        field("Code d'installation (affiché dans le terminal où juego a été lancé)", setup), field("Code parent (4 caractères ou plus)", a), field("Le même code, encore une fois", b),
+        h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: async () => {
+          error.textContent = "";
+          if (a.value !== b.value) { error.textContent = "Les deux codes ne sont pas identiques."; return; }
+          try { const r = await api("/api/parent/code", { code: a.value, setup: setup.value }); parentSession = r.session; lastParentUse = Date.now(); await loadState(); renderStart(); } catch (e) { error.textContent = e.message; }
+        } }, "Choisir ce code")), error);
+    } else if (!appState.configured) {
+      section.append(h("p", {}, "Étape 2 sur 3. Un adulte configure les fournisseurs de modèles et les réglages de l'atelier."),
+        h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => showView("config") }, "Configurer juego")));
+    } else {
+      section.append(h("p", {}, "Étape 3 sur 3. Vérifions que tout fonctionne."), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => showView("check") }, "Vérifier juego")));
+    }
+  }
+
+  /* --- configuration --- */
+  const DEFAULT_CFG = {
+    version: 1, projectsDir: "~/Juego/projets",
+    llm: { providers: [{ id: "principal", baseUrl: "https://api.exemple-fournisseur.com/v1", apiKeyEnv: "JUEGO_CLE_PRINCIPAL" }],
+      tiers: { light: { provider: "principal", model: "" }, standard: { provider: "principal", model: "" }, frontier: { provider: "principal", model: "" } },
+      roleOverrides: {}, maxTokensPerProject: 2000000, requestTimeoutMs: 120000 },
+    sandbox: { sbxCommand: "sbx", flutterKit: "./kit/juego-flutter", agentWorkload: "opencode", verifyWorkload: "shell", opencodeCommand: "opencode", extraAllowedHosts: ["registry.npmjs.org:443"] },
+    flutter: { command: "flutter" }, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1 },
+  };
+  let cfg = null, cfgMeta = null;
+  const TIER_NAMES = { light: "Léger (entretiens)", standard: "Standard (spécification, design, gardien)", frontier: "Avancé (agent de code, conformité)" };
+
+  async function loadConfigForm() {
+    cfgMeta = await api("/api/parent/config", {});
+    cfg = structuredClone(cfgMeta.config || DEFAULT_CFG);
+    $("config-path").textContent = cfgMeta.exists ? `Fichier : ${cfgMeta.path}` : `Aucune configuration pour l'instant. Elle sera créée dans ${cfgMeta.path}.`;
+    $("config-error").textContent = ""; $("config-ok").textContent = "";
+    renderConfigForm();
+  }
+
+  function bind(obj, key, input, transform = (v) => v) {
+    input.value = obj[key] ?? "";
+    input.addEventListener("input", () => { const v = transform(input.value); if (v === undefined || v === "") delete obj[key]; else obj[key] = v; });
+    return input;
+  }
+
+  function renderConfigForm() {
+    const form = $("config-form");
+    form.replaceChildren();
+    const text = (obj, key, extra) => bind(obj, key, h("input", { type: "text", ...(extra || {}) }));
+    const num = (obj, key) => bind(obj, key, h("input", { type: "number", min: "1" }), (v) => (v === "" ? undefined : Number(v)));
+
+    form.append(field("Dossier des projets", text(cfg, "projectsDir"), "Là où sont rangés les jeux des enfants."));
+
+    form.append(h("h3", {}, "Fournisseurs de modèles"));
+    cfg.llm.providers.forEach((p, i) => {
+      const keyOk = cfgMeta.keys[p.id];
+      const idInput = text(p, "id"); idInput.addEventListener("change", renderConfigForm);
+      form.append(h("div", { class: "row" },
+        field("Identifiant", idInput), field("Adresse de l'API (se termine par /v1)", text(p, "baseUrl")),
+        field("Variable d'environnement de la clé", text(p, "apiKeyEnv"), keyOk === undefined ? "Enregistre pour savoir si la variable est présente." : keyOk ? "✓ clé présente sur cet ordinateur" : "✗ variable absente : à définir avant de lancer juego"),
+        h("button", { class: "secondary", type: "button", disabled: cfg.llm.providers.length < 2, onclick: () => { cfg.llm.providers.splice(i, 1); renderConfigForm(); } }, "Retirer")));
+    });
+    form.append(h("div", { class: "row-actions" }, h("button", { class: "secondary", type: "button", onclick: () => { cfg.llm.providers.push({ id: "fournisseur" + (cfg.llm.providers.length + 1), baseUrl: "https://", apiKeyEnv: "" }); renderConfigForm(); } }, "Ajouter un fournisseur")));
+    form.append(h("p", { class: "empty" }, "La clé elle-même n'est jamais saisie ici : on indique seulement le nom de la variable d'environnement qui la contient."));
+
+    form.append(h("h3", {}, "Niveaux de modèles"));
+    for (const tier of ["light", "standard", "frontier"]) {
+      const ref = cfg.llm.tiers[tier];
+      const select = h("select", {}, ...cfg.llm.providers.map((p) => h("option", { value: p.id, selected: p.id === ref.provider }, p.id)));
+      if (!cfg.llm.providers.some((p) => p.id === ref.provider)) select.prepend(h("option", { value: ref.provider, selected: true }, ref.provider + " (inconnu)"));
+      select.addEventListener("change", () => { ref.provider = select.value; });
+      form.append(h("div", { class: "row" }, h("strong", {}, TIER_NAMES[tier]), field("Fournisseur", select), field("Modèle", text(ref, "model"))));
+    }
+
+    form.append(h("h3", {}, "Rôles"), h("p", { class: "empty" }, "Chaque rôle utilise son niveau par défaut ; tu peux en changer un."));
+    const roles = h("div", { class: "grid2" });
+    for (const [role, def] of Object.entries(cfgMeta.roles)) {
+      const select = h("select", {}, h("option", { value: "" }, `Par défaut (${def})`), ...["light", "standard", "frontier"].map((t) => h("option", { value: t, selected: cfg.llm.roleOverrides[role] === t }, t)));
+      select.addEventListener("change", () => { if (select.value) cfg.llm.roleOverrides[role] = select.value; else delete cfg.llm.roleOverrides[role]; });
+      roles.append(field(role, select));
+    }
+    form.append(roles);
+
+    form.append(h("h3", {}, "Limites"), h("div", { class: "grid2" },
+      field("Plafond de tokens par projet", num(cfg.llm, "maxTokensPerProject")),
+      field("Délai d'une requête (ms)", num(cfg.llm, "requestTimeoutMs")),
+      field("Essais par étape de fabrication", num(cfg.pipeline, "maxAttemptsPerStep"))));
+
+    const adv = h("details", {}, h("summary", {}, "Réglages avancés de l'atelier"));
+    const hosts = h("textarea", {}); hosts.value = (cfg.sandbox.extraAllowedHosts || []).join("\n");
+    hosts.addEventListener("input", () => { cfg.sandbox.extraAllowedHosts = hosts.value.split("\n").map((l) => l.trim()).filter(Boolean); });
+    adv.append(h("div", { class: "grid2" },
+      field("Commande sbx", text(cfg.sandbox, "sbxCommand")), field("Version de sbx validée", text(cfg.sandbox, "pinnedSbxVersion"), "Laisser vide pour ne pas vérifier."),
+      field("Kit Flutter", text(cfg.sandbox, "flutterKit")), field("Commande Flutter", text(cfg.flutter, "command")), field("Commande OpenCode", text(cfg.sandbox, "opencodeCommand"))),
+      field("Destinations réseau supplémentaires de l'atelier (une par ligne)", hosts));
+    form.append(adv);
+  }
+
+  async function saveConfig() {
+    $("config-error").textContent = ""; $("config-ok").textContent = "";
+    try {
+      const r = await api("/api/parent/config/enregistrer", { config: cfg });
+      cfgMeta.keys = r.keys; cfgMeta.exists = true;
+      await loadState();
+      $("config-ok").textContent = "Configuration enregistrée.";
+      renderConfigForm();
+      if (!$("config-ok").nextElementSibling || !document.getElementById("config-next")) {
+        $("config-ok").after(h("button", { id: "config-next", class: "primary", type: "button", onclick: () => showView("check") }, "Vérifier juego"));
+      }
+    } catch (e) { $("config-error").textContent = e.message; }
+  }
+
+  /* --- vérification --- */
+  const HINTS = [
+    [/^node/, "Installe Node.js 22 ou plus récent."],
+    [/^git/, "Installe git et vérifie qu'il est accessible depuis le terminal."],
+    [/^flutter/, "Installe Flutter et vérifie la commande « flutter doctor »."],
+    [/^sbx:reseau-agent/, "Dans un terminal : sbx policy reset, puis sbx policy init deny-all, puis « Confier les clés à l'atelier »."],
+    [/^sbx/, "Installe Docker sbx ou mets-le à jour (voir docs/installation.md)."],
+    [/^cle:/, "Définis la variable d'environnement de la clé avant de lancer juego, puis relance-la."],
+    [/^kit/, "Reconstruis le kit : ./scripts/sync-kit.sh"],
+    [/^gabarit/, "Le dossier template/flutter est introuvable : réinstalle juego."],
+    [/^compilation:/, "Installe les outils de compilation demandés par « flutter doctor »."],
+  ];
+
+  async function runCheck() {
+    $("check-error").textContent = ""; $("check-summary").textContent = ""; $("check-play").hidden = true;
+    const list = $("check-list");
+    list.replaceChildren(h("li", {}, "Vérification en cours, ça peut prendre une minute…"));
+    try {
+      const { checks } = await api("/api/parent/diagnostic", {});
+      list.replaceChildren(...checks.map((c) => {
+        const hint = c.ok ? null : HINTS.find(([re]) => re.test(c.id));
+        return h("li", { class: c.ok ? "ok" : "ko" }, `${c.ok ? "✓" : "✗"} ${c.id} : ${c.message}`, ...(hint ? [h("span", { class: "hint" }, "À faire : " + hint[1])] : []));
+      }));
+      const bad = checks.filter((c) => !c.ok).length;
+      $("check-summary").textContent = bad === 0 ? "Tout fonctionne." : `${bad} point(s) à corriger.`;
+      $("check-play").hidden = bad !== 0;
+    } catch (e) { list.replaceChildren(); $("check-error").textContent = e.message; }
+  }
+
+  async function runInstall() {
+    $("check-error").textContent = ""; $("check-summary").textContent = "";
+    try {
+      const { done } = await api("/api/parent/installer", {});
+      $("check-summary").textContent = "Clés confiées à l'atelier : " + done.join(" ; ");
+    } catch (e) { $("check-error").textContent = e.message; }
+  }
+
+  /* --- projets et avancement --- */
+  async function renderProjects() {
+    const data = await api("/api/projets");
+    projects = data.projects; stations = data.stations;
+    const list = $("proj-list");
+    list.replaceChildren(...projects.map((p) => {
+      const st = stations.find((s) => s.id === p.station);
+      const b = h("button", { type: "button", "aria-pressed": String(p.slug === selectedProject), onclick: () => { selectedProject = p.slug; renderProjects(); } }, `${p.name} — ${st ? st.label : ""}${p.running ? " (juego travaille…)" : ""}`);
+      return h("li", {}, b);
+    }));
+    $("proj-empty").hidden = projects.length > 0;
+    if (!projects.some((p) => p.slug === selectedProject)) selectedProject = projects[0]?.slug ?? null;
+    await renderProjectDetail();
+  }
+
+  const EVENT_LABELS = {
+    phase: (e) => "Nouvelle étape : " + (PHASE_NAMES[e.phase] ?? e.phase ?? ""), stepMerged: () => "Une étape de fabrication est validée", build: () => "Une version du jeu est construite",
+    gate: (e) => "Validation " + (e.approved === false ? "refusée" : "acceptée"), gameLaunched: () => "Partie lancée", gameClosed: () => "Partie terminée",
+    feedbackApplied: () => "Améliorations choisies", paused: () => "Fabrication en pause", stepFailed: () => "Une étape a échoué",
+  };
+
+  async function renderProjectDetail() {
+    const box = $("proj-detail");
+    if (!selectedProject) { box.hidden = true; return; }
+    let p;
+    try { p = await api(`/api/projets/${encodeURIComponent(selectedProject)}/avancement`); } catch { box.hidden = true; return; }
+    box.hidden = false;
+    const idx = stations.findIndex((s) => s.id === p.station);
+    $("prog-steps").replaceChildren(...stations.map((s, i) => h("li", { "data-status": i < idx ? "done" : i === idx ? "current" : "todo" }, (i < idx ? "✓ " : "") + s.label)));
+    $("prog-summary").textContent = `${p.name} : ${PHASE_NAMES[p.phase] ?? p.phase}, version ${p.iteration}. ${p.completedSteps.length} étape(s) de fabrication validée(s).${p.running ? " Juego travaille en ce moment." : ""}`;
+    $("prog-builds").replaceChildren(...(p.builds.length ? p.builds.map((b) => h("li", {}, `Version ${b.iteration} (${b.platform}), ${new Date(b.createdAt).toLocaleString("fr-FR")}`)) : [h("li", { class: "empty" }, "Pas encore de version.")]));
+    $("prog-events").replaceChildren(...p.events.slice().reverse().map((e) => h("li", {}, `${new Date(e.at).toLocaleTimeString("fr-FR")} — ${(EVENT_LABELS[e.kind] || (() => e.kind))(e)}`)));
+    const parentBox = $("prog-parent");
+    parentBox.replaceChildren();
+    if (!parentSession) {
+      parentBox.append(h("h3", {}, "Pour un adulte"), h("button", { class: "secondary", type: "button", onclick: async () => { try { await ensureParent(); renderProjectDetail(); } catch {} } }, "Déverrouiller l'espace parent"));
+      return;
+    }
+    parentBox.append(h("h3", {}, "Pour un adulte"));
+    if (p.needsAdult) parentBox.append(h("p", {}, "Juego est bloqué et attend une intervention. Rapport :"), h("pre", { class: "report" }, p.report || "(aucun rapport)"),
+      h("p", { class: "empty" }, "Après avoir corrigé la cause (configuration, clé, budget…), reprends la fabrication."));
+    const err = h("p", { class: "error", role: "alert" });
+    const actions = h("div", { class: "row-actions" });
+    if (p.needsAdult) actions.append(h("button", { class: "primary", type: "button", disabled: p.running, onclick: async () => { try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/reprendre`, {}); await renderProjects(); } catch (e) { err.textContent = e.message; } } }, "Reprendre la fabrication"));
+    actions.append(h("button", { class: "danger", type: "button", disabled: p.running, onclick: async () => {
+      if (!confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
+      try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/supprimer`, {}); selectedProject = null; await renderProjects(); } catch (e) { err.textContent = e.message; }
+    } }, "Supprimer ce jeu"));
+    parentBox.append(actions, err);
+  }
+
+  /* --- câblage --- */
+  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+  $("config-save").addEventListener("click", saveConfig);
+  $("parent-lock").addEventListener("click", async () => { try { await api("/api/parent/deconnexion", {}); } catch {} lockParent(); });
+  $("code-change").addEventListener("click", async () => {
+    $("code-change-error").textContent = "";
+    try { const r = await api("/api/parent/code/changer", { old: $("code-old").value, code: $("code-new").value }); parentSession = r.session; $("code-old").value = ""; $("code-new").value = ""; $("code-change-error").textContent = "Code changé."; }
+    catch (e) { $("code-change-error").textContent = e.message; }
+  });
+  $("check-run").addEventListener("click", runCheck);
+  $("check-install").addEventListener("click", runInstall);
+  $("check-play").addEventListener("click", () => showView("play"));
+  $("adult-open").addEventListener("click", () => { selectedProject = currentSlug() || selectedProject; showView("projects"); });
+  for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => { if (parentSession) lastParentUse = Date.now(); });
+  setInterval(() => { if (parentSession && Date.now() - lastParentUse > IDLE_MS) lockParent(); }, 15000);
+  setInterval(() => { if (currentView === "projects" && !document.querySelector("dialog[open]")) renderProjects(); }, 5000);
+
+  loadState().then((incomplete) => showView(incomplete ? "start" : "play"));
+
   new EventSource("/api/evenements").onmessage = (msg) => onEvent(JSON.parse(msg.data));
-  refresh();
-  setInterval(() => { if (!document.querySelector("dialog[open]") && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") refresh(); }, 15000);
+  setInterval(() => { if (currentView === "play" && !document.querySelector("dialog[open]") && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") refresh(); }, 15000);
 </script>
 </body>
 </html>

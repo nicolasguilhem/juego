@@ -29,7 +29,7 @@ test("API : jeton exigé, création de projet, nom refusé par le lexique", asyn
   assert.equal(forged.status, 403);
 
   const post = (path: string, body: unknown) =>
-    fetch(`${base}${path}`, { method: "POST", headers: { "X-Usine-Token": token!, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    fetch(`${base}${path}`, { method: "POST", headers: { "X-Juego-Token": token!, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const created = await post("/api/projets", { name: "Le Code Secret" });
   assert.equal(created.status, 201);
   const { slug } = (await created.json()) as { slug: string };

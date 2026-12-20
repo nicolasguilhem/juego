@@ -47,7 +47,7 @@ export function kidMessageForAgentEvent(event: AgentEvent): string | undefined {
 }
 
 export const CHECK_MESSAGES = {
-  staticChecks: "Je vérifie que ton jeu respecte toutes les règles de l'usine",
+  staticChecks: "Je vérifie que ton jeu respecte toutes les règles de juego",
   network: "Je vérifie que ton jeu ne parle jamais à Internet",
   guardian: "Je relis tous les textes du jeu",
   verify: "Je teste le jeu dans un atelier tout propre",

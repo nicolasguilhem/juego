@@ -35,7 +35,7 @@ export const DESIGN_SLOTS: SlotDefinition[] = [
 ];
 
 export function designInterviewPrompt(revisionReason?: string): string {
-  return `Tu es le Designer d'une usine qui aide un enfant de 10 à 12 ans à choisir le style de son jeu.
+  return `Tu es le Designer de juego, une application qui aide un enfant de 10 à 12 ans à choisir le style de son jeu.
 Remplis la fiche de style avec lui, une question à la fois, en proposant toujours des choix concrets dans quickReplies.
 Les valeurs des cases color, buttons et animations DOIVENT être un des identifiants indiqués (ex. "ocean", "pill", "calm") ;
 montre à l'enfant les libellés en français, jamais les identifiants.
@@ -123,7 +123,7 @@ export class DesignWorkshop {
     }
     const spec = existsSync(project.specificationPath) ? readFileSync(project.specificationPath, "utf8") : "";
     const notes = await llm.chatJson("designer", [
-      { role: "system", content: "Rédige design.md en Markdown, en français : ambiance, identité (nom, icône, mascotte dessinée en formes), règles de mise en page du plateau propres à ce jeu, ton des textes. Ne redéfinis ni les couleurs ni les jetons (fournis par l'usine), n'ajoute ni image ni police externe. Réponds en JSON : {\"markdown\": \"...\"}" },
+      { role: "system", content: "Rédige design.md en Markdown, en français : ambiance, identité (nom, icône, mascotte dessinée en formes), règles de mise en page du plateau propres à ce jeu, ton des textes. Ne redéfinis ni les couleurs ni les jetons (fournis par juego), n'ajoute ni image ni police externe. Réponds en JSON : {\"markdown\": \"...\"}" },
       { role: "user", content: `<fiche_de_style>\n${sheetToText(sheet, DESIGN_SLOTS)}\n</fiche_de_style>\n<jetons>\n${JSON.stringify(tokens)}\n</jetons>\n<specification>\n${spec}\n</specification>` },
     ], z.object({ markdown: z.string().min(50) }));
     const verdict = await guardian.check(notes.markdown, "factoryOutput");

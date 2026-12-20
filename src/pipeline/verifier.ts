@@ -20,12 +20,12 @@ export interface VerifyResult {
 
 /** Script exécuté dans la sandbox de vérification. Les marqueurs @@ délimitent les sections. */
 export const VERIFY_SCRIPT = [
-  "flutter pub get --offline > /tmp/usine-pub.log 2>&1; echo \"@@PUB=$?\"",
-  "flutter analyze --no-pub > /tmp/usine-analyze.log 2>&1; echo \"@@ANALYZE=$?\"",
-  "flutter test --no-pub --coverage > /tmp/usine-test.log 2>&1; echo \"@@TEST=$?\"",
-  "echo @@PUB_LOG; tail -c 3000 /tmp/usine-pub.log",
-  "echo @@ANALYZE_LOG; tail -c 6000 /tmp/usine-analyze.log",
-  "echo @@TEST_LOG; tail -c 8000 /tmp/usine-test.log",
+  "flutter pub get --offline > /tmp/juego-pub.log 2>&1; echo \"@@PUB=$?\"",
+  "flutter analyze --no-pub > /tmp/juego-analyze.log 2>&1; echo \"@@ANALYZE=$?\"",
+  "flutter test --no-pub --coverage > /tmp/juego-test.log 2>&1; echo \"@@TEST=$?\"",
+  "echo @@PUB_LOG; tail -c 3000 /tmp/juego-pub.log",
+  "echo @@ANALYZE_LOG; tail -c 6000 /tmp/juego-analyze.log",
+  "echo @@TEST_LOG; tail -c 8000 /tmp/juego-test.log",
   "echo @@LCOV; cat coverage/lcov.info 2>/dev/null",
   "echo @@END",
 ].join("; ");
@@ -107,7 +107,7 @@ export class SandboxVerifier implements Verifier {
   ) {}
 
   async verify(ref: string, criteria: StepCriteria, coreFiles: string[], sandboxName: string): Promise<VerifyResult> {
-    const cloneDir = mkdtempSync(join(tmpdir(), "usine-verif-"));
+    const cloneDir = mkdtempSync(join(tmpdir(), "juego-verif-"));
     try {
       await this.sourceGit.git(["clone", "-q", "--no-hardlinks", "--branch", ref, ".", cloneDir]);
       await this.sbx.createVerifySandbox(sandboxName, cloneDir);

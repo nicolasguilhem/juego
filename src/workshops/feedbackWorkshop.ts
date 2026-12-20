@@ -77,7 +77,7 @@ export class FeedbackWorkshop {
     const result = await llm.chatJson("feedbackAnalyst", [
       {
         role: "system",
-        content: `Tu es l'Analyste des retours d'une usine qui fabrique des jeux pour enfants. À partir du sondage d'un enfant de 10 à 12 ans,
+        content: `Tu es l'Analyste des retours de juego, une application qui fabrique des jeux pour enfants. À partir du sondage d'un enfant de 10 à 12 ans,
 propose au plus 6 changements concrets. Classe chacun : "bug" (le jeu ne fait pas ce que dit la spécification), "rule" (changement de règle
 ou de fonctionnalité), "visual" (couleurs, boutons, animations ; styleUpdate avec une case parmi ${DESIGN_SLOTS.map((s) => s.id).join(", ")}),
 "outOfScope" (impossible : en ligne, sons, indices, temps réel, images…). kidText : une phrase simple pour l'enfant.

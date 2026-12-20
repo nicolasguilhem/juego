@@ -1,29 +1,33 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig } from "./config.ts";
+import { defaultConfigPath, loadConfig } from "./config.ts";
 import { DEFAULT_ARCHITECTURE_PATH, Factory } from "./factory.ts";
 import { NodeCommandRunner } from "./process/runner.ts";
 import type { ProgressEvent } from "./progress/events.ts";
+import { openBrowser } from "./server/openBrowser.ts";
 import { startServer } from "./server/server.ts";
+import { ParentAuth } from "./server/parentAuth.ts";
 
-const HELP = `Usine à jeux — commandes
+const HELP = `Juego — commandes
 
-  usine diagnostic                         Vérifie l'installation (adulte)
-  usine installer                          Confie les clés au proxy sbx et ouvre le réseau du fournisseur (adulte)
-  usine projets                            Liste les projets
-  usine creer --nom <nom> --spec <fichier> [--architecture <fichier>] [--design <jetons.json>]
+  juego diagnostic                         Vérifie l'installation (adulte)
+  juego installer                          Confie les clés au proxy sbx et ouvre le réseau du fournisseur (adulte)
+  juego projets                            Liste les projets
+  juego creer --nom <nom> --spec <fichier> [--architecture <fichier>] [--design <jetons.json>]
                                            Crée un projet à partir d'entrants de référence
-  usine fabriquer <projet> [--details]     Lance la fabrication (phase 5)
-  usine jouer <projet>                     Lance la dernière version du jeu
-  usine retours <projet> [--smiley 1-5 --aime <t> --agace <t> --souhait <t> --bug <t>]
+  juego fabriquer <projet> [--details]     Lance la fabrication (phase 5)
+  juego jouer <projet>                     Lance la dernière version du jeu
+  juego retours <projet> [--smiley 1-5 --aime <t> --agace <t> --souhait <t> --bug <t>]
                                            Envoie le sondage après une partie et affiche les propositions
-  usine retours <projet> --choisir p1,p2 [--adulte]
-                                           Valide les améliorations choisies (puis : usine fabriquer)
-  usine reprendre <projet>                 Reprise après intervention d'un adulte
-  usine interface [--port 4317]            Ouvre l'interface de suivi dans le navigateur
+  juego retours <projet> --choisir p1,p2 [--adulte]
+                                           Valide les améliorations choisies (puis : juego fabriquer)
+  juego reprendre <projet>                 Reprise après intervention d'un adulte
+  juego interface [--port 4317] [--sans-navigateur]
+                                           Lance l'application dans le navigateur (enfant et espace parent)
 
-Configuration : ~/.usine/config.json (ou variable USINE_CONFIG).`;
+Configuration : ~/.juego/config.json (ou variable JUEGO_CONFIG).`;
 
 function printProgress(details: boolean) {
   return (event: ProgressEvent) => {
@@ -67,7 +71,7 @@ function printProposals(proposals: Array<{ id: string; kind: string; kidText: st
     return;
   }
   for (const p of proposals) console.log(`${p.id.padEnd(4)} [${p.kind}] ${p.kidText}`);
-  console.log("\nChoisis avec : usine retours <projet> --choisir p1,p2 [--adulte]");
+  console.log("\nChoisis avec : juego retours <projet> --choisir p1,p2 [--adulte]");
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -88,6 +92,7 @@ async function main(argv: string[]): Promise<number> {
       choisir: { type: "string" },
       adulte: { type: "boolean", default: false },
       port: { type: "string", default: "4317" },
+      "sans-navigateur": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -97,7 +102,31 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const factory = new Factory(loadConfig(), new NodeCommandRunner());
+  const runner = new NodeCommandRunner();
+  if (command === "interface") {
+    // Sans configuration, l'application démarre quand même : le parent la crée dans l'onglet Configuration.
+    // Une configuration illisible ne bloque pas le démarrage : le parent la répare dans l'application.
+    let factory: Factory | null = null;
+    let configError: string | undefined;
+    if (existsSync(defaultConfigPath())) {
+      try {
+        factory = new Factory(loadConfig(), runner);
+      } catch (error) {
+        configError = (error as Error).message;
+      }
+    }
+    const port = Number(values.port);
+    const auth = new ParentAuth();
+    await startServer(factory, port, { auth });
+    const address = `http://127.0.0.1:${port}`;
+    console.log(`Juego est ouvert sur ${address}${factory ? "" : " (première configuration à faire dans l'application)"}`);
+    if (configError) console.log(`La configuration est illisible : ${configError}\nCorrige-la dans l'onglet Configuration.`);
+    if (!auth.isSet()) console.log(`Code d'installation pour choisir le code parent : ${auth.setupToken}`);
+    if (!values["sans-navigateur"] && !(await openBrowser(runner, address))) console.log("Ouvre cette adresse dans ton navigateur.");
+    return await new Promise<number>(() => undefined);
+  }
+
+  const factory = new Factory(loadConfig(), runner);
 
   switch (command) {
     case "diagnostic": {
@@ -151,7 +180,7 @@ async function main(argv: string[]): Promise<number> {
           return 1;
         }
         for (const change of applied.changes) console.log(`OK  ${change}`);
-        console.log("\nChangements enregistrés. Lance « usine fabriquer » pour les intégrer.");
+        console.log("\nChangements enregistrés. Lance « juego fabriquer » pour les intégrer.");
         return 0;
       }
       if (values.smiley !== undefined) {
@@ -176,14 +205,8 @@ async function main(argv: string[]): Promise<number> {
     case "reprendre": {
       if (!target) throw new Error("Indique le projet.");
       factory.resumeAfterAdult(target);
-      console.log("Reprise enregistrée. Relance « usine fabriquer ».");
+      console.log("Reprise enregistrée. Relance « juego fabriquer ».");
       return 0;
-    }
-    case "interface": {
-      const port = Number(values.port);
-      await startServer(factory, port);
-      console.log(`Interface disponible sur http://127.0.0.1:${port}`);
-      return await new Promise<number>(() => undefined);
     }
     default:
       console.log(HELP);

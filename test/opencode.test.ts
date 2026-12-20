@@ -10,9 +10,9 @@ test("configuration OpenCode verrouillée : pas de web, pas de MCP, clé factice
   assert.equal(config.tools.webfetch, false);
   assert.deepEqual(config.mcp, {});
   assert.equal(config.share, "disabled");
-  assert.equal(config.provider.test.options.apiKey, "{env:USINE_LLM_KEY_TEST}");
+  assert.equal(config.provider.test.options.apiKey, "{env:JUEGO_LLM_KEY_TEST}");
   assert.deepEqual(Object.keys(config.provider.test.models).sort(), ["grand", "moyen"]);
-  assert.equal(sandboxKeyEnv({ id: "mon-fournisseur", baseUrl: "https://x", apiKeyEnv: "K" }), "USINE_LLM_KEY_MON_FOURNISSEUR");
+  assert.equal(sandboxKeyEnv({ id: "mon-fournisseur", baseUrl: "https://x", apiKeyEnv: "K" }), "JUEGO_LLM_KEY_MON_FOURNISSEUR");
 });
 
 test("lecture tolérante du flux NDJSON d'OpenCode", () => {
@@ -33,7 +33,7 @@ test("la sandbox de vérification refuse tout le réseau, pas celle de l'agent",
   const { FakeSandboxRunner } = await import("./helpers/fakeSandbox.ts");
   const runner = new FakeSandboxRunner({} as never);
   const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
-  const dir = (await import("node:fs")).mkdtempSync((await import("node:os")).tmpdir() + "/usine-sbx-");
+  const dir = (await import("node:fs")).mkdtempSync((await import("node:os")).tmpdir() + "/juego-sbx-");
   await (await import("node:child_process")).execFileSync("git", ["init", "-q", dir]);
   await sbx.createAgentSandbox("agent-1", dir);
   await sbx.createVerifySandbox("verif-1", dir);

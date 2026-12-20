@@ -30,7 +30,7 @@ export class LlmTestReviewer implements TestReviewer {
       [
         {
           role: "system",
-          content: `Tu es le Contrôleur de conformité d'une usine logicielle. Tu compares des tests Dart aux exemples calculés à la main d'une spécification.
+          content: `Tu es le Contrôleur de conformité de juego, une application. Tu compares des tests Dart aux exemples calculés à la main d'une spécification.
 Vérifie : (1) chaque exemple du tableau de cas de test de la spécification a un test ; (2) chaque résultat attendu dans les tests est IDENTIQUE à celui de la spécification ; (3) chaque cas d'erreur de validation est testé.
 Ne signale pas les questions de style. Réponds en JSON : {"compliant": true|false, "issues": ["…"]}.`,
         },

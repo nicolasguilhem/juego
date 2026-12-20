@@ -21,7 +21,7 @@ La spécification est versionnée dans `entrants/` (historique et git).
 
 ## Phase 2 — Porte de validation de l'idée
 
-L'enfant voit la carte d'identité de son jeu : titre, but, comment on joue, victoire, défaite, niveaux, et deux ou trois exemples sous forme de devinette (« si je fais ceci, qu'est-ce qui se passe ? ») qu'il touche pour découvrir la réponse. Avant sa décision, l'usine l'invite à appeler un adulte ; la présence ou l'absence de l'adulte est consignée.
+L'enfant voit la carte d'identité de son jeu : titre, but, comment on joue, victoire, défaite, niveaux, et deux ou trois exemples sous forme de devinette (« si je fais ceci, qu'est-ce qui se passe ? ») qu'il touche pour découvrir la réponse. Avant sa décision, juego l'invite à appeler un adulte ; la présence ou l'absence de l'adulte est consignée.
 
 En cas de refus, l'enfant choisit ce qui ne va pas (les règles, la façon de gagner, les niveaux, le nombre de joueurs, l'écran, autre chose). Les cases correspondantes de la fiche sont rouvertes et l'entretien reprend sur ce point.
 
@@ -43,19 +43,25 @@ Voir [l'architecture](architecture.md#flux-de-fabrication-phase-5). Côté enfan
 
 ## Phase 6 — Je teste et j'améliore
 
-« Jouer à mon jeu » lance l'exécutable ; l'usine attend sa fermeture et garde la trace d'un éventuel plantage. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (rangées dans la boîte à idées). L'enfant coche les propositions qu'il veut ; elles sont intégrées à la spécification et au design versionnés, puis une itération de fabrication commence. « Mon jeu est fini ! » clôt le projet.
+« Jouer à mon jeu » lance l'exécutable ; juego attend sa fermeture et garde la trace d'un éventuel plantage. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (rangées dans la boîte à idées). L'enfant coche les propositions qu'il veut ; elles sont intégrées à la spécification et au design versionnés, puis une itération de fabrication commence. « Mon jeu est fini ! » clôt le projet.
 
 ## Ligne de commande
 
 | Commande | Usage |
 |---|---|
-| `usine diagnostic` | Vérifie Node, git, Flutter, sbx, les clés, le kit, le gabarit et la chaîne de compilation de l'hôte (clang, CMake, ninja, GTK sous Linux ; Xcode sous macOS) |
-| `usine installer` | Confie les clés au proxy de sbx et ouvre le réseau vers les fournisseurs |
-| `usine projets` | Liste les projets et leur phase |
-| `usine creer --nom … --spec … [--design …]` | Crée un projet à partir d'entrants de référence (phases 1 à 4 sautées et tracées) |
-| `usine fabriquer <projet> [--details]` | Lance la phase 5 |
-| `usine jouer <projet>` | Lance la dernière version |
-| `usine retours <projet> --smiley 1-5 [--aime … --agace … --souhait … --bug …]` | Phase 6 : envoie le sondage après une partie et affiche les propositions de l'Analyste (`usine retours <projet>` seul les relit) |
-| `usine retours <projet> --choisir p1,p2 [--adulte]` | Valide les améliorations choisies ; relancer ensuite `usine fabriquer` (itération suivante) |
-| `usine reprendre <projet>` | Reprise après intervention d'un adulte |
-| `usine interface [--port 4317]` | Interface dans le navigateur |
+| `juego diagnostic` | Vérifie Node, git, Flutter, sbx, les clés, le kit, le gabarit et la chaîne de compilation de l'hôte (clang, CMake, ninja, GTK sous Linux ; Xcode sous macOS) |
+| `juego installer` | Confie les clés au proxy de sbx et ouvre le réseau vers les fournisseurs |
+| `juego projets` | Liste les projets et leur phase |
+| `juego creer --nom … --spec … [--design …]` | Crée un projet à partir d'entrants de référence (phases 1 à 4 sautées et tracées) |
+| `juego fabriquer <projet> [--details]` | Lance la phase 5 |
+| `juego jouer <projet>` | Lance la dernière version |
+| `juego retours <projet> --smiley 1-5 [--aime … --agace … --souhait … --bug …]` | Phase 6 : envoie le sondage après une partie et affiche les propositions de l'Analyste (`juego retours <projet>` seul les relit) |
+| `juego retours <projet> --choisir p1,p2 [--adulte]` | Valide les améliorations choisies ; relancer ensuite `juego fabriquer` (itération suivante) |
+| `juego reprendre <projet>` | Reprise après intervention d'un adulte |
+| `juego interface [--port 4317] [--sans-navigateur]` | Application dans le navigateur (enfant et espace parent) ; démarre même sans configuration |
+
+## Application dans le navigateur
+
+Cinq onglets : **Démarrage** (visible tant que le code parent ou la configuration manquent), **Jouer** (le parcours de l'enfant), **Mes jeux** (liste des projets et avancement : stations, étapes validées, versions construites, derniers événements), **Configuration** et **Vérification**.
+
+Les onglets Configuration et Vérification, la reprise après blocage, la suppression d'un projet et le rapport technique d'un blocage exigent le code parent. La session parent est en mémoire : elle se verrouille après 10 minutes d'inactivité, au bouton « Verrouiller » ou au redémarrage de juego. Aux portes de validation et au choix des améliorations, « Un adulte est là » demande le code ; sans lui, la présence n'est pas consignée comme réelle dans le journal.

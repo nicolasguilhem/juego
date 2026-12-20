@@ -101,7 +101,7 @@ export function generateThemeDart(tokens: DesignTokens): string {
   const palette = OKABE_ITO.map(
     (c) => `  ${c.id}(${dartColor(c.hex)}, GameShape.${c.shape})`,
   ).join(",\n");
-  return `// Fichier généré par l'usine à partir de design-tokens.json. Verrouillé : ne pas modifier.
+  return `// Fichier généré par juego à partir de design-tokens.json. Verrouillé : ne pas modifier.
 import 'package:material_ui/material_ui.dart';
 
 /// Jetons de design de l'application.

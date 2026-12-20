@@ -1,11 +1,11 @@
 {
   "name": "juego",
   "version": "0.1.0",
-  "description": "Usine logicielle pour enfants : fabrication de jeux Flutter 2D hors ligne",
+  "description": "Juego logicielle pour enfants : fabrication de jeux Flutter 2D hors ligne",
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "usine": "tsx src/cli.ts",
+    "juego": "tsx src/cli.ts",
     "start": "tsx src/cli.ts interface",
     "check": "tsc -p tsconfig.json && node --import tsx --test test/*.test.ts"
   },

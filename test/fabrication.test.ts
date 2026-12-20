@@ -37,7 +37,7 @@ const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
 
 async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }]) {
   const runner = new FakeSandboxRunner(scenario);
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "usine-projets-")), runner);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "juego-projets-")), runner);
   const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
   await new ProjectInitializer(runner, "flutter").initialize(project);
   const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });

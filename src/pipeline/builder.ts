@@ -52,7 +52,7 @@ export class HostBuilder {
    * retrouver dans le dépôt du jeu.
    */
   async build(project: Project, iteration: number, onLine?: (line: string) => void): Promise<BuildResult> {
-    const workDir = mkdtempSync(join(tmpdir(), "usine-build-"));
+    const workDir = mkdtempSync(join(tmpdir(), "juego-build-"));
     try {
       return await this.buildIn(project, iteration, workDir, onLine);
     } finally {

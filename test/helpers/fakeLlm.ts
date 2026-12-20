@@ -3,7 +3,7 @@ import { Budget, LlmClient } from "../../src/llm/client.ts";
 
 export const TEST_CONFIG = parseConfig({
   version: 1,
-  projectsDir: "/tmp/usine-tests-unused",
+  projectsDir: "/tmp/juego-tests-unused",
   llm: {
     providers: [{ id: "test", baseUrl: "https://llm.example.test/v1", apiKeyEnv: "TEST_KEY" }],
     tiers: {

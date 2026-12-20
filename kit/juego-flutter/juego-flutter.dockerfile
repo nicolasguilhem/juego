@@ -36,7 +36,7 @@ RUN mkdir -p /out/usr/local/bin /out/etc/profile.d \
       chmod 755 "/out/usr/local/bin/$t"; \
     done \
  && printf '[safe]\n\tdirectory = *\n' > /out/etc/gitconfig \
- && printf 'export PUB_CACHE=/opt/pub-cache\nexport FLUTTER_SUPPRESS_ANALYTICS=true\nexport CI=true\nexport PATH=/opt/flutter/bin:$PATH\n' > /out/etc/profile.d/usine-flutter.sh \
+ && printf 'export PUB_CACHE=/opt/pub-cache\nexport FLUTTER_SUPPRESS_ANALYTICS=true\nexport CI=true\nexport PATH=/opt/flutter/bin:$PATH\n' > /out/etc/profile.d/juego-flutter.sh \
  && chmod -R a+rwX /opt/flutter /opt/pub-cache
 
 FROM scratch

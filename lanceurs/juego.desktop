@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Juego
+Comment=Invente et fabrique ton jeu
+Exec=sh -c 'exec sh "$(dirname "$1")/lancer.sh"' _ %k
+Terminal=true
+Categories=Game;Education;

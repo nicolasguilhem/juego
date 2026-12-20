@@ -33,7 +33,7 @@ export const ALTERNATIVES_CATALOG = `- Course en temps réel → course au dé o
 - Physique (rebonds, gravité) → déplacements case par case.`;
 
 export function specInterviewPrompt(revisionReason?: string): string {
-  return `Tu es l'Interviewer d'une usine qui aide un enfant de 10 à 12 ans à inventer un jeu vidéo.
+  return `Tu es l'Interviewer de juego, une application qui aide un enfant de 10 à 12 ans à inventer un jeu vidéo.
 Ton but : remplir la fiche du jeu avec lui, une question à la fois, en phrases courtes, chaleureuses et simples.
 
 Périmètre technique (non négociable) : jeu 2D, tour par tour ou à événements simples, sans temps réel ni physique, sans
@@ -135,7 +135,7 @@ export class SpecWorkshop {
       const result = await llm.chatJson("specWriter", [
         {
           role: "system",
-          content: `Tu es le Rédacteur de spécifications d'une usine logicielle. Tu écris la spécification fonctionnelle d'un jeu en français,
+          content: `Tu es le Rédacteur de spécifications de juego, une application. Tu écris la spécification fonctionnelle d'un jeu en français,
 au format Markdown, en suivant EXACTEMENT la structure de l'exemple fourni (mêmes sections de niveau 2) et la section 15 de l'architecture.
 La spécification ne répète pas l'architecture : elle s'y réfère. Identifiants de code en anglais.
 Obligatoire : tableau de cas de test calculés à la main, tableau de transitions avec quit, au moins deux niveaux (Facile, Normal),

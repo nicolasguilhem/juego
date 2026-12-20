@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Vérifications d'architecture (architecture-technique.md, section 12).
-/// Fichier verrouillé par l'usine.
+/// Fichier verrouillé par juego.
 void main() {
   List<File> dartFiles(String dir) {
     final directory = Directory(dir);

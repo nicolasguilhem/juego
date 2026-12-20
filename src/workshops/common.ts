@@ -147,7 +147,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
     .readHistory(ctx.iteration)
     .filter((e) => !e.blocked)
     .slice(-HISTORY_WINDOW)
-    .map((e) => `${e.from === "kid" ? "ENFANT" : "USINE"} : ${e.text}`)
+    .map((e) => `${e.from === "kid" ? "ENFANT" : "JUEGO"} : ${e.text}`)
     .join("\n");
 
   const turn = await ctx.llm.chatJson(ctx.role, [

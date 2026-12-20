@@ -21,7 +21,7 @@ export const LOCKED_TEMPLATE_FILES = [
 
 /**
  * Étape 1 du plan, réalisée sans LLM : un projet Flutter limité à la
- * plateforme hôte, recouvert par le gabarit de l'usine, avec le thème généré
+ * plateforme hôte, recouvert par le gabarit de juego, avec le thème généré
  * depuis les jetons de design validés. Les fichiers structurants et le
  * dossier de plateforme sont ensuite verrouillés par empreinte.
  */
@@ -44,7 +44,7 @@ export class ProjectInitializer {
       "--project-name",
       meta.dartPackage,
       "--org",
-      "fr.usineajeux",
+      "fr.juego",
       "--no-pub",
       "--empty",
       dir,
@@ -60,7 +60,7 @@ export class ProjectInitializer {
     for (const file of LOCKED_TEMPLATE_FILES) lockedFiles[file] = sha256(readFileSync(join(dir, file)));
     const lockedDirs: Record<string, string> = { [meta.hostPlatform]: treeHash(join(dir, meta.hostPlatform)) };
 
-    await project.sourceGit.commitAll("Étape 1 : initialisation par le gabarit de l'usine");
+    await project.sourceGit.commitAll("Étape 1 : initialisation par le gabarit de juego");
     await project.sourceGit.tag("etape-1-initialisation");
     project.updateMeta((m) => ({
       ...m,

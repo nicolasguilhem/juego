@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "projectsDir": "~/UsineAJeux/projets",
+  "projectsDir": "~/Juego/projets",
   "llm": {
     "providers": [
-      { "id": "principal", "baseUrl": "https://api.exemple-fournisseur.com/v1", "apiKeyEnv": "USINE_CLE_PRINCIPAL" },
-      { "id": "economique", "baseUrl": "https://api.autre-fournisseur.com/v1", "apiKeyEnv": "USINE_CLE_ECONOMIQUE" }
+      { "id": "principal", "baseUrl": "https://api.exemple-fournisseur.com/v1", "apiKeyEnv": "JUEGO_CLE_PRINCIPAL" },
+      { "id": "economique", "baseUrl": "https://api.autre-fournisseur.com/v1", "apiKeyEnv": "JUEGO_CLE_ECONOMIQUE" }
     ],
     "tiers": {
       "light": { "provider": "economique", "model": "nom-du-petit-modele" },
@@ -18,7 +18,7 @@
   "sandbox": {
     "sbxCommand": "sbx",
     "pinnedSbxVersion": "0.55.0",
-    "flutterKit": "./kit/usine-flutter",
+    "flutterKit": "./kit/juego-flutter",
     "agentWorkload": "opencode",
     "verifyWorkload": "shell",
     "opencodeCommand": "opencode",
