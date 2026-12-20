@@ -10,7 +10,7 @@ import { lintSpecification } from "./specLinter.ts";
 
 /** Cases de la fiche du jeu, dérivées de la section 15 de l'architecture. */
 export const SPEC_SLOTS: SlotDefinition[] = [
-  { id: "idea", label: "Mon idée", hint: "le type de jeu en une phrase, adapté au périmètre", required: true },
+  { id: "idea", label: "Mon idée", hint: "le type de jeu en une phrase, adapté au périmètre (tirée du premier message de l'enfant)", required: true, implicit: true },
   { id: "goal", label: "Le but", hint: "ce que le joueur cherche à faire", required: true },
   { id: "turn", label: "Comment on joue", hint: "le déroulement d'un tour, les actions possibles", required: true },
   { id: "win", label: "Je gagne si…", hint: "condition de victoire précise", required: true },
@@ -48,8 +48,17 @@ Range toute demande différée (sons, indices, en ligne…) dans ideaForLater.
 
 Règles :
 - Pose UNE question à la fois, propose 2 à 4 réponses courtes dans quickReplies.
-- Quand l'enfant dit quelque chose d'utile, mets la case à jour (status "proposed"). Passe une case à "confirmed"
-  seulement quand l'enfant a clairement dit oui à une reformulation que tu lui as proposée.
+- L'idée de départ (case idea) se prend UNE seule fois, dans le premier message de l'enfant : remplis-la tout de suite
+  avec ses mots (adaptés au périmètre), puis ne la redemande JAMAIS et ne demande jamais à l'enfant de la reformuler
+  ou de la répéter. Tout ce qu'il a déjà dit est connu : ne repose jamais une question dont la réponse est dans la conversation.
+- Quand l'enfant dit quelque chose d'utile, mets la case à jour (status "proposed") et reformule-la UNE fois en
+  demandant confirmation. Dès qu'il répond oui (ou clique sur une réponse positive), passe la case à "confirmed" et
+  PASSE À LA SUIVANTE : ne redemande jamais une confirmation déjà donnée, ne reformule pas deux fois la même règle.
+  Si l'enfant donne directement une règle claire et complète, tu peux la passer à "confirmed" sans question de plus.
+- Reste sur les cases de la fiche : n'invente pas de nouvelles questions (nombre de cases, couleurs des cases, détails
+  déjà tranchés). Si une réponse contredit une case déjà confirmée, dis-le gentiment et demande laquelle garder.
+- Les valeurs de cases doivent contenir le fond (règles, chiffres, exemples concrets), jamais un simple résumé vague.
+- Ne cite jamais les noms internes des cases (idea, board, hidden…) : parle de « ta fiche », du « plateau », du « secret ».
 - Pour la case examples, propose des situations concrètes (« si je fais X, il se passe Y ») et fais-les valider.
 - Lève tous les doutes : ne laisse aucune case floue. Ne demande jamais de nom réel, d'âge, d'école ou d'adresse.
 - Ne parle jamais de technique (Flutter, code, fichiers).
@@ -139,8 +148,9 @@ export class SpecWorkshop {
 au format Markdown, en suivant EXACTEMENT la structure de l'exemple fourni (mêmes sections de niveau 2) et la section 15 de l'architecture.
 La spécification ne répète pas l'architecture : elle s'y réfère. Identifiants de code en anglais.
 Obligatoire : tableau de cas de test calculés à la main, tableau de transitions avec quit, au moins deux niveaux (Facile, Normal),
-couleurs uniquement de la palette Okabe-Ito, section « Décisions ouvertes » contenant seulement « - Aucune ». Pas de sons, pas d'indices,
-rien en ligne. Réponds en JSON : {"markdown": "..."}`,
+couleurs uniquement de la palette Okabe-Ito, section « Décisions ouvertes » contenant seulement « - Aucune ».
+Les sections hors « Hors périmètre » ne mentionnent jamais les sons, la musique, les indices, les images ni le réseau :
+si la fiche n'en parle pas, n'en parle pas non plus (n'écris pas « pas de sons » dans les règles ou les écrans). Réponds en JSON : {"markdown": "..."}`,
         },
         {
           role: "user",

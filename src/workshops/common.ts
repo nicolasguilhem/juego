@@ -14,6 +14,11 @@ export interface SlotDefinition {
   /** Ce que la case doit contenir, pour l'interviewer. */
   hint: string;
   required: boolean;
+  /**
+   * Case « implicite » : la valeur proposée par l'interviewer est confirmée tout de suite,
+   * sans question de confirmation (ex. l'idée de départ, dite une seule fois par l'enfant).
+   */
+  implicit?: boolean;
 }
 
 export type SlotStatus = "empty" | "proposed" | "confirmed";
@@ -25,6 +30,14 @@ export interface Sheet {
 
 /** Après ce nombre de tours en « proposée », l'interviewer doit demander une confirmation oui/non. */
 export const STUCK_AFTER_TURNS = 3;
+
+/** Réponse courte et sans réserve : « Oui », « Oui, c'est bon », « Je confirme »… */
+export function isAffirmative(text: string): boolean {
+  const t = text.trim().toLowerCase().replace(/[✅👍!.\s]+$/u, "");
+  if (t.length === 0 || t.length > 60) return false;
+  if (/\b(mais|sauf|par contre|plut[oô]t|non|changer?|change|autre)\b/.test(t)) return false;
+  return /^(oui|ouais|ok|okay|d['’]accord|exactement|parfait|c['’]est (bon|ça|exactement ça|confirm[ée])|je confirme|on garde( ça| comme ça)?|valid[ée]?)\b/.test(t);
+}
 
 /** Cases obligatoires non confirmées, dans l'ordre de la fiche. */
 export function missingSlots(sheet: Sheet, slots: SlotDefinition[]): SlotDefinition[] {
@@ -39,7 +52,7 @@ export function remainingText(sheet: Sheet, slots: SlotDefinition[]): string {
   const state = sheet.slots[first.id];
   const stuck = state?.status === "proposed" && (state.proposedTurns ?? 0) >= STUCK_AFTER_TURNS;
   const list = missing.map((s) => `${s.id} (${s.label})`).join(", ");
-  return `Il reste à confirmer : ${list}.\nPose ta prochaine question sur la première : ${first.id} (${first.label}), attendu : ${first.hint}.${
+  return `Il reste à confirmer : ${list}.\nPose ta prochaine question sur la première : ${first.id} (${first.label}), attendu : ${first.hint}.\nLes cases déjà [confirmed] sont réglées : ne les redemande pas, ne les reformule pas, ne reviens pas dessus sauf si l'enfant le demande. Les identifiants (${missing.map((m) => m.id).join(", ")}) sont internes : ne les cite jamais à l'enfant.${
     stuck
       ? `\nCette case est proposée depuis plusieurs tours : reformule-la en une phrase et demande « C'est bien ça ? » avec quickReplies ["Oui, c'est ça", "Non, je change"]. Si l'enfant dit oui, passe-la à "confirmed".`
       : state?.status === "proposed"
@@ -156,7 +169,10 @@ const HISTORY_WINDOW = 24;
 export async function interviewTurn(ctx: InterviewContext, kidText: string): Promise<TurnResult> {
   const sheet = ctx.files.readSheet(ctx.slots);
   const text = kidText.trim().slice(0, 1500);
-  const inbound = await ctx.guardian.check(text, "kidMessage");
+  const verdict = await ctx.guardian.check(text, "kidMessage");
+  // Le périmètre technique relève de l'interviewer (catalogue d'alternatives, boîte à idées), pas du Gardien :
+  // un message jugé seulement « hors périmètre » n'est pas arrêté (sinon « case piège » ou « mix » sont refusés).
+  const inbound: Verdict = verdict.category === "outOfScope" && verdict.decision !== "unavailable" ? { ...verdict, decision: "accept" } : verdict;
   if (inbound.decision !== "accept") {
     ctx.files.appendHistory(ctx.iteration, { from: "kid", text: inbound.category === "personalData" ? "[information personnelle retirée]" : text, blocked: true });
     const reply =
@@ -166,6 +182,14 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
     ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply });
     ctx.project.journal({ kind: "guardianStop", workshop: ctx.files.name, category: inbound.category, decision: inbound.decision, alertAdult: inbound.alertAdult ?? false });
     return { reply, quickReplies: [], sheet, complete: isComplete(sheet, ctx.slots), guardian: inbound, alertAdult: inbound.alertAdult };
+  }
+
+  // Un « oui » confirme tout de suite la case en cours de confirmation : le LLM ne la redemande pas.
+  const focus = missingSlots(sheet, ctx.slots)[0];
+  const confirmedByKid = focus && sheet.slots[focus.id]?.status === "proposed" && sheet.slots[focus.id]!.value !== "" && isAffirmative(text) ? focus.id : undefined;
+  if (confirmedByKid) {
+    sheet.slots[confirmedByKid] = { value: sheet.slots[confirmedByKid]!.value, status: "confirmed" };
+    ctx.files.writeSheet(sheet);
   }
 
   ctx.files.appendHistory(ctx.iteration, { from: "kid", text });
@@ -188,9 +212,12 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
   for (const update of turn.slotUpdates) {
     if (!known.has(update.slot)) continue;
     const previous = sheet.slots[update.slot];
+    // Case confirmée par l'enfant à ce tour : le LLM ne peut pas la repasser en « proposée ».
+    if (update.slot === confirmedByKid && update.status !== "confirmed") continue;
+    const definition = ctx.slots.find((s) => s.id === update.slot);
     sheet.slots[update.slot] = {
       value: update.value.slice(0, 800),
-      status: update.status,
+      status: definition?.implicit && update.value.trim() !== "" ? "confirmed" : update.status,
       // Une case qui reste « proposée » garde son compte, même si le LLM la renvoie à chaque tour.
       ...(update.status === "proposed" && previous?.status === "proposed" && previous.proposedTurns !== undefined ? { proposedTurns: previous.proposedTurns } : {}),
     };
@@ -204,7 +231,8 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
   }
   if (turn.ideaForLater) addIdeaForLater(ctx.project, turn.ideaForLater);
 
-  const outbound = await ctx.guardian.check(`${turn.reply}\n${turn.quickReplies.join("\n")}`, "factoryOutput");
+  const outboundVerdict = await ctx.guardian.check(`${turn.reply}\n${turn.quickReplies.join("\n")}`, "factoryOutput");
+  const outbound: Verdict = outboundVerdict.category === "outOfScope" && outboundVerdict.decision !== "unavailable" ? { ...outboundVerdict, decision: "accept" } : outboundVerdict;
   const reply = outbound.decision === "accept" ? turn.reply : "Hmm, je reformule ma question : qu'est-ce qui rendrait ton jeu vraiment amusant ?";
   const quickReplies = outbound.decision === "accept" ? turn.quickReplies : [];
 
