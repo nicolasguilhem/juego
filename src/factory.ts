@@ -47,6 +47,9 @@ function incompleteMessage(missing: Array<{ label: string }>): string {
   return `Il reste encore à finir : ${missing.map((m) => m.label).join(", ")}.`;
 }
 
+/** Message montré à l'enfant quand la rédaction échoue : le détail technique reste réservé au parent. */
+const DRAFT_FAILED_MESSAGE = "Je n'ai pas réussi à finir cette étape cette fois-ci. Ce n'est pas de ta faute ! Réessaie dans un instant, et si ça recommence, demande à un adulte de regarder.";
+
 /** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
 export class BusyError extends Error {}
 
@@ -160,7 +163,7 @@ export class Factory {
         return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
       }
       const drafted = await spec.draft();
-      if (!drafted.ok) return drafted;
+      if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
       const card = await spec.kidCard();
       this.applyEvent(project, { type: "specReady" });
       return { ok: true as const, card };
@@ -203,7 +206,7 @@ export class Factory {
         return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
       }
       const drafted = await design.draft();
-      if (!drafted.ok) return drafted;
+      if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
       this.applyEvent(project, { type: "designReady" });
       return { ok: true as const };
     });

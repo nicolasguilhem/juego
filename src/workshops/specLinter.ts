@@ -18,13 +18,27 @@ export const REQUIRED_SECTIONS: Array<{ code: string; pattern: RegExp; label: st
 
 /** Termes interdits hors des sections « Hors périmètre » et « Décisions ouvertes ». */
 const FORBIDDEN_TERMS: Array<{ pattern: RegExp; reason: string }> = [
-  { pattern: /\ben ligne\b|\binternet\b|\bserveur\b|\bclassement mondial\b/i, reason: "fonction en ligne (architecture, section 2)" },
+  // « en ligne » seul est ambigu (« ligne d'arrivée », « en ligne droite ») : on ne retient que l'usage réseau.
+  { pattern: /\ben ligne\b(?!\s+(?:droite|de|d['’]))|\binternet\b|\bserveur\b|\bclassement mondial\b/i, reason: "fonction en ligne (architecture, section 2)" },
   { pattern: /\bsprites?\b|\bimages? bitmap\b|\bphotos?\b/i, reason: "images bitmap (architecture, section 7)" },
-  { pattern: /\bsons?\b|\bmusique\b|\bbruitages?\b/i, reason: "sons exclus de la v1" },
+  // « son » est aussi un possessif (« son tour ») : on ne retient que le nom (« le son », « des sons »).
+  { pattern: /\b(?:le|les|un|des|du|au|aux|ce|ces)\s+sons?\b|\bsons\b|\bsonores?\b|\bmusique\b|\bbruitages?\b/i, reason: "sons exclus de la v1" },
   { pattern: /\bindices?\b/i, reason: "indices exclus de la v1" },
   { pattern: /\bachats?\b|\bpublicit[ée]s?\b|\bcompte utilisateur\b/i, reason: "achats, publicité ou compte" },
   { pattern: /\btemps r[ée]el\b|\bphysique\b|\b3D\b/i, reason: "hors du périmètre technique (temps réel, physique, 3D)" },
 ];
+
+/** Une mention niée (« pas de sons », « rien en ligne », « sans indice ») décrit une exclusion, pas une fonction demandée. */
+const NEGATION = /\b(?:pas|sans|aucune?|aucuns?|ni|rien|jamais|hors|exclus?e?s?|interdits?e?s?|non)\b/i;
+
+/** Découpe le texte en phrases courtes (ligne, puis ponctuation) pour juger chaque mention dans son contexte. */
+function sentences(text: string): string[] {
+  return text
+    .split("\n")
+    .flatMap((line) => line.split(/(?<=[.!?;])\s+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 function sections(markdown: string): Array<{ title: string; body: string }> {
   const parts = markdown.split(/^##\s+/m).slice(1);
@@ -71,9 +85,15 @@ export function lintSpecification(markdown: string): SpecIssue[] {
     .filter((s) => !/Hors p[ée]rim[eè]tre|D[ée]cisions ouvertes/i.test(s.title))
     .map((s) => s.body)
     .join("\n");
+  const scannedSentences = sentences(scanned);
   for (const term of FORBIDDEN_TERMS) {
-    const match = term.pattern.exec(scanned);
-    if (match) issues.push({ code: "forbiddenTerm", detail: `« ${match[0]} » : ${term.reason}.` });
+    for (const sentence of scannedSentences) {
+      const match = term.pattern.exec(sentence);
+      if (!match || NEGATION.test(sentence)) continue;
+      const excerpt = sentence.length > 140 ? `${sentence.slice(0, 140)}…` : sentence;
+      issues.push({ code: "forbiddenTerm", detail: `« ${match[0]} » : ${term.reason}. Phrase concernée : « ${excerpt} »` });
+      break;
+    }
   }
 
   const allowedHex = new Set(OKABE_ITO.map((c) => c.hex.toUpperCase()));

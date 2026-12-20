@@ -92,7 +92,13 @@
   .toggle { display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; min-height: 48px; font-size: 1rem; }
   .toggle input { width: 24px; height: 24px; }
   .empty { color: var(--ink-soft); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loader { display: none; align-items: center; gap: 1rem; margin-top: 1rem; padding: 1rem 1.25rem; border-radius: var(--radius-small); border: 3px solid var(--sun-deep); background: var(--paper); font-weight: 700; }
+  .loader.visible { display: flex; }
+  .loader .spinner { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 6px solid var(--ink-soft); border-top-color: var(--sun-deep); animation: spin 0.9s linear infinite; }
+  #error-dialog details { margin-top: 1rem; } #error-dialog pre { white-space: pre-wrap; font-size: 0.85rem; }
   @media (prefers-reduced-motion: reduce) {
+    .loader .spinner { animation-duration: 3s; }
     .progress > div { transition: none; }
     .station[data-status="current"] .flag { animation: none; }
   }
@@ -217,6 +223,7 @@
         <button class="primary" id="send" type="button">Envoyer</button>
       </div>
       <div class="row-actions"><button class="secondary" id="draft" type="button">J'ai fini, montre-moi !</button></div>
+      <div class="loader" id="loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loader-text">Je travaille sur ton jeu…</span></div>
       <p class="error" id="chat-error" role="alert"></p>
     </div>
 
@@ -311,6 +318,13 @@
     </div>
   </div>
 </div>
+
+<dialog id="error-dialog" aria-labelledby="error-title">
+  <h2 id="error-title">Oups !</h2>
+  <p id="error-text"></p>
+  <details id="error-details" hidden><summary>Détails techniques (pour un adulte)</summary><pre id="error-technical"></pre></details>
+  <div class="row-actions"><button class="primary" id="error-ok" type="button">D'accord</button></div>
+</dialog>
 
 <dialog id="adult-dialog" aria-labelledby="adult-title">
   <h2 id="adult-title">Appelle un adulte</h2>
@@ -407,6 +421,23 @@
 
   const REPLY_TIMEOUT_MS = 120000;
   let awaitingReply = false;
+  function setLoader(text) {
+    $("loader").classList.toggle("visible", Boolean(text));
+    if (text) $("loader-text").textContent = text;
+  }
+
+  /** Popin d'erreur : message simple pour l'enfant ; le détail technique n'apparaît que pendant une session parent. */
+  function showError(message, technical) {
+    $("error-text").textContent = message;
+    const details = $("error-details");
+    const lines = (technical ?? []).filter(Boolean);
+    details.hidden = !(parentSession && lines.length > 0);
+    $("error-technical").textContent = lines.join("\n");
+    details.open = false;
+    $("error-ok").onclick = () => $("error-dialog").close();
+    if (!$("error-dialog").open) $("error-dialog").showModal();
+  }
+
   function setAwaiting(on) {
     awaitingReply = on;
     for (const el of [$("message"), $("send"), $("draft"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
@@ -557,17 +588,20 @@
     const chat = $("chat");
     const li = document.createElement("li"); li.className = "kid"; li.textContent = text; chat.appendChild(li);
     const thinking = document.createElement("li"); thinking.className = "factory"; thinking.textContent = "…"; chat.appendChild(thinking);
+    setLoader("Je réfléchis à ta réponse…");
     chat.scrollTop = chat.scrollHeight;
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
+      setLoader("");
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
       setAwaiting(false);
       await refresh();
     } catch (e) {
       thinking.remove();
+      setLoader("");
       // Le texte de l'enfant n'est pas perdu : on le remet dans la zone de saisie.
       if (!input.value) input.value = text;
-      $("chat-error").textContent = e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Attends un instant puis réessaie !" : e.message;
+      showError(e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Attends un instant puis réessaie !" : "Je n'ai pas pu répondre. Ton message est gardé, réessaie !", e.name === "TimeoutError" || e.name === "AbortError" ? [] : [e.message]);
       setAwaiting(false);
       // Le tour a pu se terminer côté serveur : on relit la discussion pour ne rien dupliquer.
       refresh().catch(() => {});
@@ -580,14 +614,15 @@
     if (awaitingReply) return;
     $("chat-error").textContent = "";
     setAwaiting(true);
-    $("now").textContent = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu…";
+    const waiting = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu, ça prend un petit moment…";
+    $("now").textContent = waiting;
+    setLoader(waiting);
     document.body.classList.add("working");
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
-      if (!result.ok) {
-        $("chat-error").textContent = result.issues[0] ?? "Il manque encore quelque chose.";
-      }
-    } catch (e) { $("chat-error").textContent = e.message; }
+      if (!result.ok) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
+    } catch (e) { showError("Je n'ai pas réussi cette fois. Ce n'est pas de ta faute ! Réessaie dans un instant.", [e.message]); }
+    setLoader("");
     document.body.classList.remove("working");
     setAwaiting(false);
     refresh();
@@ -617,7 +652,7 @@
 
   async function sendGate(gate, decision) {
     try { await api(`/api/projets/${encodeURIComponent(currentSlug())}/${gate}/porte`, { ...decision, adultPresent }); }
-    catch (e) { alert(e.message); }
+    catch (e) { showError(e.message, []); }
     refresh();
   }
 

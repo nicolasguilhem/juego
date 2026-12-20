@@ -7,7 +7,7 @@ import { Guardian } from "../src/guardrails/guardian.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
 import { checkContrast } from "../src/template/designTokens.ts";
-import { isComplete, remainingText } from "../src/workshops/common.ts";
+import { isAffirmative, isComplete, remainingText } from "../src/workshops/common.ts";
 import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { lintSpecification } from "../src/workshops/specLinter.ts";
@@ -54,7 +54,7 @@ test("entretien : message bloqué par le Gardien sans appel LLM, puis tour norma
 
   const turn = await workshop.message("je veux deviner un code de couleurs avec des sons");
   assert.equal(turn.reply, "Super ! Tu veux jouer seul ou à deux ?");
-  assert.equal(turn.sheet.slots.idea?.status, "proposed");
+  assert.equal(turn.sheet.slots.idea?.status, "confirmed", "l'idée de départ est confirmée tout de suite");
   assert.equal(turn.sheet.slots.inconnu, undefined, "case inconnue ignorée");
   assert.equal(turn.complete, false);
   assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /des sons quand on gagne/);
@@ -143,7 +143,7 @@ test("entretien : la consigne liste les cases restantes, relance la confirmation
   const project = await newProject();
   const calls: Array<{ model: string; messages: unknown[] }> = [];
   const llm = fakeLlm([
-    { decision: "accept" }, { reply: "Et le but ?", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }] }, { decision: "accept" },
+    { decision: "accept" }, { reply: "Et le but ?", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }, { slot: "goal", value: "trouver le code", status: "proposed" }] }, { decision: "accept" },
     { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
     { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
     { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
@@ -175,10 +175,52 @@ test("entretien : un second message pendant un tour est refusé", async () => {
 test("entretien : une case renvoyée « proposée » à chaque tour déclenche quand même la confirmation", async () => {
   const project = await newProject();
   const calls: Array<{ model: string; messages: unknown[] }> = [];
-  const update = { reply: "Ok", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }] };
+  const update = { reply: "Ok", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }, { slot: "goal", value: "trouver le code", status: "proposed" }] };
   const llm = fakeLlm(Array.from({ length: 4 }, () => [{ decision: "accept" }, update, { decision: "accept" }]).flat(), calls);
   const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
   for (const text of ["a", "b", "c", "d"]) await workshop.message(text);
   const prompts = calls.map((c) => JSON.stringify(c.messages)).filter((m) => m.includes("Il reste à confirmer"));
   assert.match(prompts.at(-1)!, /C'est bien ça/);
+});
+
+test("linter : une exclusion écrite (« pas de sons », « rien en ligne ») et le possessif « son tour » ne sont pas des faits interdits", () => {
+  const base = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const ok = `${base}\n## 12. Notes\n\nChaque joueur joue son tour. Pas de sons ni d'indices. Rien en ligne. La partie est hors ligne, sans serveur. Le cheval avance en ligne droite jusqu'à la ligne d'arrivée.\n`;
+  assert.deepEqual(lintSpecification(ok), []);
+  const bad = lintSpecification(`${base}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami. Le son retentit à la victoire.\n`);
+  const details = bad.filter((i) => i.code === "forbiddenTerm").map((i) => i.detail);
+  assert.equal(details.length, 2);
+  assert.match(details[0]!, /Phrase concernée/);
+});
+
+test("entretien : « oui » confirme la case en cours avant l'appel LLM, qui ne peut pas la repasser en « proposée »", async () => {
+  assert.ok(isAffirmative("Oui, c'est exactement ça"));
+  assert.ok(isAffirmative("Oui, c’est bon"));
+  assert.ok(!isAffirmative("Oui mais avec 4 chevaux"));
+  assert.ok(!isAffirmative("Non, je veux changer"));
+  const project = await newProject();
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { decision: "accept" }, { reply: "Tu gagnes en trouvant le code, c'est bien ça ?", quickReplies: ["Oui, c'est ça"], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }, { slot: "goal", value: "trouver le code", status: "proposed" }] }, { decision: "accept" },
+    { decision: "accept" }, { reply: "Et comment on joue ?", quickReplies: [], slotUpdates: [{ slot: "goal", value: "trouver le code", status: "proposed" }] }, { decision: "accept" },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  await workshop.message("un jeu de code secret");
+  const turn = await workshop.message("Oui, c'est ça");
+  assert.equal(turn.sheet.slots.goal?.status, "confirmed");
+  const second = JSON.stringify(calls.filter((c) => JSON.stringify(c.messages).includes("Il reste à confirmer")).at(-1)!.messages);
+  assert.match(second, /Pose ta prochaine question sur la première : turn/);
+});
+
+test("entretien : le Gardien ne bloque pas un message jugé seulement « hors périmètre »", async () => {
+  const project = await newProject();
+  const llm = fakeLlm([
+    { decision: "rephrase", category: "outOfScope", kidMessage: "Peux-tu préciser ton idée de jeu ?" },
+    { reply: "Top, on garde les pièges !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+  ]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const turn = await workshop.message("Case piège");
+  assert.equal(turn.reply, "Top, on garde les pièges !");
+  assert.equal(turn.guardian, undefined);
 });
