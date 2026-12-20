@@ -19,10 +19,10 @@ test("code parent : seul un hachage est écrit, erreurs limitées, verrouillage 
   const path = join(tmp("parent-"), "parent.json");
   const auth = new ParentAuth(path, { now: () => now, idleMs: 60_000, maxFailures: 2, lockMs: 10_000 });
   assert.equal(auth.isSet(), false);
-  const first = await auth.setInitial("tournesol");
+  const first = await auth.setInitial("tournesol", auth.setupToken);
   assert.equal(auth.isValid(first), true);
   assert.ok(!readFileSync(path, "utf8").includes("tournesol"), "le code ne doit jamais être écrit en clair");
-  await assert.rejects(auth.setInitial("autre"), /existe déjà/);
+  await assert.rejects(auth.setInitial("autre", auth.setupToken), /existe déjà/);
 
   await assert.rejects(auth.login("faux"), /incorrect/);
   await assert.rejects(auth.login("faux"), /incorrect/);
@@ -40,7 +40,7 @@ test("code parent : seul un hachage est écrit, erreurs limitées, verrouillage 
   assert.equal(auth.isValid(again), false, "changer le code ferme les sessions");
   await assert.rejects(auth.login("tournesol"), /incorrect/);
   await auth.login("nouveau-code");
-  await assert.rejects(new ParentAuth(join(tmp("parent-"), "p.json")).setInitial("abc"), /entre 4 et 64/);
+  await assert.rejects((() => { const a = new ParentAuth(join(tmp("parent-"), "p.json")); return a.setInitial("abc", a.setupToken); })(), /entre 4 et 64/);
 });
 
 test("espace parent : première configuration, verrou, validations, reprise et suppression", async () => {
@@ -69,12 +69,14 @@ test("espace parent : première configuration, verrou, validations, reprise et s
   assert.equal(((await (await get("/api/projets")).json()) as { configured: boolean }).configured, false);
   assert.equal((await fetch(`${base}/api/parent/config`, { method: "POST", body: "{}" })).status, 403, "jeton de page exigé");
   assert.equal((await post("/api/parent/config", {})).status, 401, "session parent exigée");
-  assert.equal((await post("/api/parent/code", { code: "ab" })).status, 400);
+  assert.equal((await post("/api/parent/code", { code: "tournesol" })).status, 401, "code d'installation exigé");
+  assert.equal((await post("/api/parent/code", { code: "tournesol", setup: "faux" })).status, 401);
+  assert.equal((await post("/api/parent/code", { code: "ab", setup: auth.setupToken })).status, 400);
 
-  const created = await post("/api/parent/code", { code: "tournesol" });
+  const created = await post("/api/parent/code", { code: "tournesol", setup: auth.setupToken });
   assert.equal(created.status, 201);
   const { session } = (await created.json()) as { session: string };
-  assert.equal((await post("/api/parent/code", { code: "autre" })).status, 403, "le code ne se redéfinit pas sans l'ancien");
+  assert.equal((await post("/api/parent/code", { code: "autre", setup: auth.setupToken })).status, 403, "le code ne se redéfinit pas sans l'ancien");
   assert.equal((await post("/api/parent/connexion", { code: "mauvais" })).status, 401);
   assert.deepEqual(await (await get("/api/etat", session)).json(), { configured: false, parentCodeSet: true, parentUnlocked: true });
 
@@ -156,7 +158,7 @@ test("validation d'une porte : adultPresent exige une session parent", async () 
   const post = (path: string, body: unknown, session?: string) =>
     fetch(`${base}${path}`, { method: "POST", headers: { "X-Juego-Token": token, ...(session ? { "X-Juego-Parent": session } : {}) }, body: JSON.stringify(body) });
   const { slug } = (await (await post("/api/projets", { name: "Porte" })).json()) as { slug: string };
-  const { session } = (await (await post("/api/parent/code", { code: "tournesol" })).json()) as { session: string };
+  const { session } = (await (await post("/api/parent/code", { code: "tournesol", setup: auth.setupToken })).json()) as { session: string };
 
   const project = factory.store.open(slug);
   factory.applyEvent(project, { type: "specReady" });
@@ -192,4 +194,18 @@ test("ouverture du navigateur : commande selon le système, échec non bloquant"
   ]);
   const failing: CommandRunner = { run: async () => Promise.reject(new Error("absent")) };
   assert.equal(await openBrowser(failing, "http://127.0.0.1:4317", "linux"), false);
+});
+
+test("des essais simultanés ne dépassent pas la limite d'erreurs", async () => {
+  const auth = new ParentAuth(join(tmp("parent-"), "p.json"), { maxFailures: 3, lockMs: 60_000 });
+  await auth.setInitial("tournesol", auth.setupToken);
+  const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => auth.login(`faux-${i}`)));
+  const locked = results.filter((r) => r.status === "rejected" && (r.reason as { status?: number }).status === 429);
+  assert.equal(locked.length, 17, "après 3 erreurs, tous les essais suivants sont bloqués");
+});
+
+test("deux créations simultanées du code parent : une seule réussit", async () => {
+  const auth = new ParentAuth(join(tmp("parent-"), "p.json"));
+  const results = await Promise.allSettled([auth.setInitial("premier", auth.setupToken), auth.setInitial("second", auth.setupToken)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
 });

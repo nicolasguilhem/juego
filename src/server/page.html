@@ -752,13 +752,14 @@
     box.append(section);
     if (!appState.parentCodeSet) {
       const a = h("input", { type: "password", autocomplete: "off" }), b = h("input", { type: "password", autocomplete: "off" });
+      const setup = h("input", { type: "text", autocomplete: "off" });
       const error = h("p", { class: "error", role: "alert" });
       section.append(h("p", {}, "Étape 1 sur 3. Un adulte choisit le code parent. Il protège la configuration et les validations de l'enfant : à retenir !"),
-        field("Code parent (4 caractères ou plus)", a), field("Le même code, encore une fois", b),
+        field("Code d'installation (affiché dans le terminal où juego a été lancé)", setup), field("Code parent (4 caractères ou plus)", a), field("Le même code, encore une fois", b),
         h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: async () => {
           error.textContent = "";
           if (a.value !== b.value) { error.textContent = "Les deux codes ne sont pas identiques."; return; }
-          try { const r = await api("/api/parent/code", { code: a.value }); parentSession = r.session; lastParentUse = Date.now(); await loadState(); renderStart(); } catch (e) { error.textContent = e.message; }
+          try { const r = await api("/api/parent/code", { code: a.value, setup: setup.value }); parentSession = r.session; lastParentUse = Date.now(); await loadState(); renderStart(); } catch (e) { error.textContent = e.message; }
         } }, "Choisir ce code")), error);
     } else if (!appState.configured) {
       section.append(h("p", {}, "Étape 2 sur 3. Un adulte configure les fournisseurs de modèles et les réglages de l'atelier."),

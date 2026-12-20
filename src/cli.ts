@@ -8,6 +8,7 @@ import { NodeCommandRunner } from "./process/runner.ts";
 import type { ProgressEvent } from "./progress/events.ts";
 import { openBrowser } from "./server/openBrowser.ts";
 import { startServer } from "./server/server.ts";
+import { ParentAuth } from "./server/parentAuth.ts";
 
 const HELP = `Juego — commandes
 
@@ -104,11 +105,23 @@ async function main(argv: string[]): Promise<number> {
   const runner = new NodeCommandRunner();
   if (command === "interface") {
     // Sans configuration, l'application démarre quand même : le parent la crée dans l'onglet Configuration.
-    const configured = existsSync(defaultConfigPath());
+    // Une configuration illisible ne bloque pas le démarrage : le parent la répare dans l'application.
+    let factory: Factory | null = null;
+    let configError: string | undefined;
+    if (existsSync(defaultConfigPath())) {
+      try {
+        factory = new Factory(loadConfig(), runner);
+      } catch (error) {
+        configError = (error as Error).message;
+      }
+    }
     const port = Number(values.port);
-    await startServer(configured ? new Factory(loadConfig(), runner) : null, port);
+    const auth = new ParentAuth();
+    await startServer(factory, port, { auth });
     const address = `http://127.0.0.1:${port}`;
-    console.log(`Juego est ouvert sur ${address}${configured ? "" : " (première configuration à faire dans l'application)"}`);
+    console.log(`Juego est ouvert sur ${address}${factory ? "" : " (première configuration à faire dans l'application)"}`);
+    if (configError) console.log(`La configuration est illisible : ${configError}\nCorrige-la dans l'onglet Configuration.`);
+    if (!auth.isSet()) console.log(`Code d'installation pour choisir le code parent : ${auth.setupToken}`);
     if (!values["sans-navigateur"] && !(await openBrowser(runner, address))) console.log("Ouvre cette adresse dans ton navigateur.");
     return await new Promise<number>(() => undefined);
   }

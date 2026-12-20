@@ -208,7 +208,7 @@ export function startServer(
     const action = parts.join("/");
     switch (action) {
       case "code": {
-        const session = await auth.setInitial(String(body.code ?? ""));
+        const session = await auth.setInitial(String(body.code ?? ""), String(body.setup ?? ""));
         return { status: 201, body: { session } };
       }
       case "connexion":

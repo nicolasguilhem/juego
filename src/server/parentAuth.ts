@@ -59,6 +59,13 @@ export class ParentAuth {
   private failures = 0;
   private lockedUntil = 0;
   private lockLevel = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private initializing = false;
+  /**
+   * Code d'installation à usage unique, affiché dans le terminal de l'adulte.
+   * Sans lui, le premier venu qui charge la page pourrait choisir le code parent.
+   */
+  readonly setupToken = randomBytes(6).toString("hex");
 
   constructor(
     readonly path: string = defaultParentCodePath(),
@@ -75,9 +82,19 @@ export class ParentAuth {
   }
 
   /** Définit le code au premier lancement. Pour le changer, il faut connaître l'ancien : voir `change`. */
-  async setInitial(code: string): Promise<string> {
-    if (this.isSet()) throw new ParentAuthError("Un code parent existe déjà.", 403);
-    await this.store(code);
+  async setInitial(code: string, setupToken: string): Promise<string> {
+    if (this.isSet() || this.initializing) throw new ParentAuthError("Un code parent existe déjà.", 403);
+    const given = Buffer.from(setupToken.trim().toLowerCase());
+    const wanted = Buffer.from(this.setupToken);
+    if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) {
+      throw new ParentAuthError("Code d'installation incorrect : il est affiché dans le terminal où juego a été lancé.", 401);
+    }
+    this.initializing = true;
+    try {
+      await this.store(code, true);
+    } finally {
+      this.initializing = false;
+    }
     return this.openSession();
   }
 
@@ -117,7 +134,14 @@ export class ParentAuth {
     return session;
   }
 
-  private async verify(code: string): Promise<void> {
+  /** Les vérifications passent une par une : le compteur d'échecs est à jour avant chaque essai. */
+  private verify(code: string): Promise<void> {
+    const run = this.queue.then(() => this.verifyNow(code));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async verifyNow(code: string): Promise<void> {
     const remaining = this.lockedUntil - this.now();
     if (remaining > 0) {
       throw new ParentAuthError(`Trop d'essais. Réessaie dans ${Math.ceil(remaining / 1000)} secondes.`, 429);
@@ -139,15 +163,26 @@ export class ParentAuth {
     throw new ParentAuthError("Code incorrect.", 401);
   }
 
-  private async store(code: string): Promise<void> {
+  private async store(code: string, exclusive = false): Promise<void> {
     if (code.length < MIN_CODE_LENGTH || code.length > MAX_CODE_LENGTH) {
       throw new ParentAuthError(`Le code doit faire entre ${MIN_CODE_LENGTH} et ${MAX_CODE_LENGTH} caractères.`, 400);
     }
     const salt = randomBytes(16);
     const hash = await derive(code, salt, SCRYPT_N);
     mkdirSync(dirname(this.path), { recursive: true });
+    const content = `${JSON.stringify({ version: 1, salt: salt.toString("hex"), hash: hash.toString("hex"), n: SCRYPT_N })}\n`;
+    if (exclusive) {
+      // Création exclusive : jamais d'écrasement d'un code posé entre-temps.
+      try {
+        writeFileSync(this.path, content, { mode: 0o600, flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ParentAuthError("Un code parent existe déjà.", 403);
+        throw error;
+      }
+      return;
+    }
     const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: 1, salt: salt.toString("hex"), hash: hash.toString("hex"), n: SCRYPT_N })}\n`, { mode: 0o600 });
+    writeFileSync(temporary, content, { mode: 0o600 });
     renameSync(temporary, this.path);
   }
 }
