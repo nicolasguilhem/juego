@@ -115,7 +115,8 @@ export function startServer(
         if (!factory) return json(res, 200, { stations: STATIONS, projects: [], configured: false });
         const projects = factory.store.list().map((slug) => {
           const meta = need().store.open(slug).readMeta();
-          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug) };
+          const last = meta.builds[meta.builds.length - 1];
+          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
         });
         return json(res, 200, { stations: STATIONS, projects, configured: true });
       }

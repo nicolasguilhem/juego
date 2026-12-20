@@ -114,6 +114,8 @@ test("espace parent : première configuration, verrou, validations, reprise et s
   const avancement = (await (await get(`/api/projets/${slug}/avancement`)).json()) as { phase: string; builds: unknown[]; report?: string };
   assert.equal(avancement.phase, "specInterview");
   assert.deepEqual(avancement.builds, []);
+  const liste = (await (await get("/api/projets")).json()) as { projects: { slug: string; lastBuild: unknown }[] };
+  assert.equal(liste.projects.find((p) => p.slug === slug)?.lastBuild, null);
 
   // Projet bloqué : le rapport technique n'est visible que du parent.
   const blocked = new Factory(

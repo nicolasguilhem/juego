@@ -46,7 +46,6 @@
   :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
   header { padding: 0.5rem clamp(1rem, 4vw, 3rem); display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; }
   h1 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.1; margin: 0; letter-spacing: -0.01em; }
-  label.project { margin-left: auto; display: flex; gap: 0.5rem; align-items: center; font-weight: 600; }
   select { font: inherit; padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); min-height: 48px; }
 
   /* La frise : les étapes sont des cases, les validations des jalons (drapeaux), reliés par des flèches. */
@@ -152,9 +151,15 @@
   .checks li { padding: 0.5rem 0.75rem; border-radius: var(--radius-small); border: 2px solid var(--sky); }
   .checks li.ok { border-color: var(--done); } .checks li.ko { border-color: #B3261E; }
   .checks .hint { display: block; color: var(--ink-soft); font-size: 0.95rem; }
-  .projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-  .projects button { width: 100%; text-align: left; border-radius: var(--radius-small); min-height: 56px; background: var(--paper); color: var(--ink); border: 3px solid var(--sky); font-weight: 600; }
-  .projects button[aria-pressed=true] { border-color: var(--teal); }
+  .projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+  .projects button { width: 100%; height: 100%; text-align: left; border-radius: var(--radius-small); min-height: 9rem; background: var(--paper); color: var(--ink); border: 3px solid var(--sky); font-weight: 600; display: flex; flex-direction: column; gap: 0.4rem; align-content: start; padding: 1rem 1.25rem; }
+  .projects button:hover, .projects button:focus-visible { border-color: var(--teal); }
+  .projects .tile-name { font-size: 1.3rem; font-weight: 800; }
+  .projects .tile-step, .projects .tile-version { font-weight: 600; }
+  .projects .tile-version { margin-top: auto; color: var(--ink-soft); }
+  .projects .tile-new button { border-style: dashed; align-items: center; justify-content: center; font-size: 1.2rem; }
+  button.back { min-height: 44px; padding-block: 0.25rem; }
+  header .game-name { font-size: clamp(1.3rem, 2.5vw, 1.8rem); font-weight: 800; margin: 0; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .steps li { padding: 0.3rem 0.8rem; border-radius: 999px; border: 2px solid var(--ink-soft); font-size: 0.95rem; }
   .steps li[data-status=done] { border-color: var(--done); color: var(--done); }
@@ -187,16 +192,14 @@
 </head>
 <body>
 <header>
-  <h1>Juego</h1>
+  <button type="button" class="secondary back" id="back" hidden>← Mes jeux</button>
+  <h1 id="title">Juego</h1>
 <nav class="tabs" role="tablist" aria-label="Les pages de juego" id="tabs">
   <button type="button" role="tab" data-view="start" id="tab-start" hidden>Démarrage</button>
-  <button type="button" role="tab" data-view="play">Jouer</button>
   <button type="button" role="tab" data-view="projects">Mes jeux</button>
   <button type="button" role="tab" data-view="config" class="parent">Configuration</button>
 </nav>
-  <label class="project">Jeu courant
-    <select id="project"></select>
-  </label>
+  <select id="project" hidden aria-hidden="true" tabindex="-1"></select>
 </header>
 
 <div class="view" id="view-play">
@@ -269,8 +272,8 @@
       <button class="primary" id="build" type="button">Fabriquer mon jeu</button>
       <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
-      <button class="secondary" id="new" type="button">Inventer un nouveau jeu</button>
     </div>
+    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -281,14 +284,6 @@
 <div class="view" id="view-projects">
   <div class="page">
     <section aria-labelledby="proj-title"><h2 id="proj-title">Mes jeux</h2><ul class="projects" id="proj-list"></ul><p class="empty" id="proj-empty" hidden>Aucun jeu pour l'instant.</p></section>
-    <section aria-labelledby="prog-title" id="proj-detail" hidden>
-      <h2 id="prog-title">Où en est mon jeu ?</h2>
-      <ol class="steps" id="prog-steps" aria-label="Les stations"></ol>
-      <p id="prog-summary"></p>
-      <h3>Versions du jeu</h3><ul id="prog-builds"></ul>
-      <h3>Ce qui s'est passé</h3><ol class="feed" id="prog-events"></ol>
-      <div id="prog-parent"></div>
-    </section>
   </div>
 </div>
 
@@ -549,14 +544,12 @@
     const data = await api("/api/projets");
     stations = data.stations; projects = data.projects;
     appState.configured = data.configured !== false;
-    const select = $("project");
-    const previous = select.value;
-    select.innerHTML = "";
-    for (const p of projects) { const o = document.createElement("option"); o.value = p.slug; o.textContent = p.name; select.appendChild(o); }
-    if (previous && projects.some((p) => p.slug === previous)) select.value = previous;
+    fillProjectSelect();
     const project = currentProject();
     renderBelt(project);
     renderActions(project);
+    updateHeader();
+    renderGameParent();
     if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
     snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     const phase = snapshot.meta.state.phase;
@@ -720,13 +713,18 @@
   $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
   $("play").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/jouer`, {}); refresh(); });
   $("finish").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
-  $("new").addEventListener("click", () => { creating = true; refresh(); });
   $("new-create").addEventListener("click", async () => {
     $("new-error").textContent = "";
     try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
     catch (e) { $("new-error").textContent = e.message; }
   });
-  $("project").addEventListener("change", () => { creating = false; refresh(); });
+  $("back").addEventListener("click", () => { creating = false; showView("projects"); });
+  $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
+  $("game-delete").addEventListener("click", async () => {
+    const p = currentProject();
+    if (!p || !confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
+    try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/supprimer`, {}); $("project").value = ""; showView("projects"); } catch (e) { $("game-parent-error").textContent = e.message; }
+  });
   function applyDetails() {
     const on = Boolean(parentSession) && localStorage.getItem("juego.details") === "1";
     document.body.classList.toggle("details", on);
@@ -739,7 +737,7 @@
   const appState = { configured: false, parentCodeSet: false };
   const PHASE_NAMES = { specInterview: "Entretien sur l'idée", specGate: "Validation de l'idée", designInterview: "Entretien sur le style", designGate: "Validation du style", implementing: "Fabrication", needsAdult: "Besoin d'un adulte", playtest: "Test du jeu", feedback: "Retours et améliorations", done: "Terminé" };
   const VIEWS = ["start", "play", "projects", "config"];
-  let currentView = "play", selectedProject = null;
+  let currentView = "projects";
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -760,10 +758,32 @@
 
   function updateTabs() {
     applyDetails();
+    updateHeader();
+    renderGameParent();
     document.querySelectorAll("#tabs button").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.view === currentView));
       if (b.classList.contains("parent")) b.classList.toggle("open", Boolean(parentSession));
     });
+  }
+
+  function updateHeader() {
+    const inGame = currentView === "play";
+    const p = currentProject();
+    $("back").hidden = !inGame;
+    $("title").textContent = inGame ? (creating || !p ? "Nouveau jeu" : p.name) : "Juego";
+    $("title").className = inGame ? "game-name" : "";
+  }
+
+  /** Suppression et reprise : visibles dans l'écran du jeu, uniquement pendant une session parent (ouverte via Configuration). */
+  function renderGameParent() {
+    const p = currentProject();
+    const box = $("game-parent");
+    const show = currentView === "play" && Boolean(parentSession) && Boolean(p) && !creating;
+    box.hidden = !show;
+    if (!show) return;
+    $("game-resume").hidden = p.phase !== "needsAdult";
+    $("game-resume").disabled = p.running;
+    $("game-delete").disabled = p.running;
   }
 
   async function showView(view) {
@@ -782,7 +802,6 @@
     applyDetails();
     updateTabs();
     if (currentView === "config") showView(currentView);
-    if (currentView === "projects") renderProjectDetail();
   }
 
   async function ensureParent() {
@@ -994,18 +1013,33 @@
   }
 
   /* --- projets et avancement --- */
+  function fillProjectSelect() {
+    const select = $("project");
+    const previous = select.value;
+    select.innerHTML = "";
+    for (const p of projects) { const o = document.createElement("option"); o.value = p.slug; o.textContent = p.name; select.appendChild(o); }
+    if (previous && projects.some((p) => p.slug === previous)) select.value = previous;
+  }
+
+  function openGame(slug) { creating = false; if (slug) $("project").value = slug; showView("play"); }
+
   async function renderProjects() {
     const data = await api("/api/projets");
     projects = data.projects; stations = data.stations;
+    fillProjectSelect();
     const list = $("proj-list");
-    list.replaceChildren(...projects.map((p) => {
+    const tiles = projects.map((p) => {
       const st = stations.find((s) => s.id === p.station);
-      const b = h("button", { type: "button", "aria-pressed": String(p.slug === selectedProject), onclick: () => { selectedProject = p.slug; renderProjects(); } }, `${p.name} — ${st ? st.label : ""}${p.running ? " (juego travaille…)" : ""}`);
+      const version = p.lastBuild ? `Dernière version : ${p.lastBuild.iteration}` : "Pas encore de version";
+      const b = h("button", { type: "button", onclick: () => openGame(p.slug) },
+        h("span", { class: "tile-name" }, p.name),
+        h("span", { class: "tile-step" }, `${st ? st.label : ""}${p.running ? " (juego travaille…)" : ""}`),
+        h("span", { class: "tile-version" }, version));
       return h("li", {}, b);
-    }));
+    });
+    tiles.push(h("li", { class: "tile-new" }, h("button", { type: "button", onclick: () => { creating = true; showView("play"); } }, "+ Nouveau jeu")));
+    list.replaceChildren(...tiles);
     $("proj-empty").hidden = projects.length > 0;
-    if (!projects.some((p) => p.slug === selectedProject)) selectedProject = projects[0]?.slug ?? null;
-    await renderProjectDetail();
   }
 
   const EVENT_LABELS = {
@@ -1013,36 +1047,6 @@
     gate: (e) => "Validation " + (e.approved === false ? "refusée" : "acceptée"), gameLaunched: () => "Partie lancée", gameClosed: () => "Partie terminée",
     feedbackApplied: () => "Améliorations choisies", paused: () => "Fabrication en pause", stepFailed: () => "Une étape a échoué",
   };
-
-  async function renderProjectDetail() {
-    const box = $("proj-detail");
-    if (!selectedProject) { box.hidden = true; return; }
-    let p;
-    try { p = await api(`/api/projets/${encodeURIComponent(selectedProject)}/avancement`); } catch { box.hidden = true; return; }
-    box.hidden = false;
-    const idx = stations.findIndex((s) => s.id === p.station);
-    $("prog-steps").replaceChildren(...stations.map((s, i) => h("li", { "data-status": i < idx ? "done" : i === idx ? "current" : "todo" }, (i < idx ? "✓ " : "") + s.label)));
-    $("prog-summary").textContent = `${p.name} : ${PHASE_NAMES[p.phase] ?? p.phase}, version ${p.iteration}. ${p.completedSteps.length} étape(s) de fabrication validée(s).${p.running ? " Juego travaille en ce moment." : ""}`;
-    $("prog-builds").replaceChildren(...(p.builds.length ? p.builds.map((b) => h("li", {}, `Version ${b.iteration} (${b.platform}), ${new Date(b.createdAt).toLocaleString("fr-FR")}`)) : [h("li", { class: "empty" }, "Pas encore de version.")]));
-    $("prog-events").replaceChildren(...p.events.slice().reverse().map((e) => h("li", {}, `${new Date(e.at).toLocaleTimeString("fr-FR")} — ${(EVENT_LABELS[e.kind] || (() => e.kind))(e)}`)));
-    const parentBox = $("prog-parent");
-    parentBox.replaceChildren();
-    if (!parentSession) {
-      parentBox.append(h("h3", {}, "Pour un adulte"), h("button", { class: "secondary", type: "button", onclick: async () => { try { await ensureParent(); renderProjectDetail(); } catch {} } }, "Déverrouiller l'espace parent"));
-      return;
-    }
-    parentBox.append(h("h3", {}, "Pour un adulte"));
-    if (p.needsAdult) parentBox.append(h("p", {}, "Juego est bloqué et attend une intervention. Rapport :"), h("pre", { class: "report" }, p.report || "(aucun rapport)"),
-      h("p", { class: "empty" }, "Après avoir corrigé la cause (configuration, clé, budget…), reprends la fabrication."));
-    const err = h("p", { class: "error", role: "alert" });
-    const actions = h("div", { class: "row-actions" });
-    if (p.needsAdult) actions.append(h("button", { class: "primary", type: "button", disabled: p.running, onclick: async () => { try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/reprendre`, {}); await renderProjects(); } catch (e) { err.textContent = e.message; } } }, "Reprendre la fabrication"));
-    actions.append(h("button", { class: "danger", type: "button", disabled: p.running, onclick: async () => {
-      if (!confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
-      try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/supprimer`, {}); selectedProject = null; await renderProjects(); } catch (e) { err.textContent = e.message; }
-    } }, "Supprimer ce jeu"));
-    parentBox.append(actions, err);
-  }
 
   /* --- câblage --- */
   document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -1055,13 +1059,13 @@
   });
   $("check-run").addEventListener("click", runCheck);
   $("check-install").addEventListener("click", runInstall);
-  $("check-play").addEventListener("click", () => showView("play"));
-  $("adult-open").addEventListener("click", () => { selectedProject = currentSlug() || selectedProject; showView("projects"); });
+  $("check-play").addEventListener("click", () => showView("projects"));
+  $("adult-open").addEventListener("click", () => showView("config"));
   for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => { if (parentSession) lastParentUse = Date.now(); });
   setInterval(() => { if (parentSession && Date.now() - lastParentUse > IDLE_MS) lockParent(); }, 15000);
   setInterval(() => { if (currentView === "projects" && !document.querySelector("dialog[open]")) renderProjects(); }, 5000);
 
-  loadState().then((incomplete) => showView(incomplete ? "start" : "play"));
+  loadState().then((incomplete) => showView(incomplete ? "start" : "projects"));
 
   new EventSource("/api/evenements").onmessage = (msg) => onEvent(JSON.parse(msg.data));
   setInterval(() => { if (currentView === "play" && !document.querySelector("dialog[open]") && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") refresh(); }, 15000);
