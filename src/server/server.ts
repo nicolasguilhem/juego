@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FactoryConfig, ROLE_TIERS, defaultConfigPath, readRawConfig, saveConfig } from "../config.ts";
 import { STATIONS, stationOf } from "../domain/factoryState.ts";
-import { Factory } from "../factory.ts";
+import { BusyError, Factory } from "../factory.ts";
 import { lexiconCheck } from "../guardrails/guardian.ts";
 import { NodeCommandRunner } from "../process/runner.ts";
 import type { ProgressEvent } from "../progress/events.ts";
@@ -199,6 +199,7 @@ export function startServer(
       }
     } catch (error) {
       if (error instanceof HttpError || error instanceof ParentAuthError) return json(res, error.status, { error: error.message });
+      if (error instanceof BusyError) return json(res, 409, { error: error.message });
       json(res, 400, { error: (error as Error).message });
     }
   });

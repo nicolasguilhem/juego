@@ -15,7 +15,7 @@ import { ProgressBus } from "./progress/events.ts";
 import { Sbx } from "./sandbox/sbx.ts";
 import { type Project, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
-import { isComplete } from "./workshops/common.ts";
+import { type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
 import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop } from "./workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "./workshops/feedbackWorkshop.ts";
 import { SPEC_REJECTION_REASONS, SPEC_SLOTS, SpecWorkshop } from "./workshops/specWorkshop.ts";
@@ -42,8 +42,17 @@ export interface FactoryOptions {
   bus?: ProgressBus;
 }
 
+/** Message d'erreur listant les cases qu'il reste à finir. */
+function incompleteMessage(missing: Array<{ label: string }>): string {
+  return `Il reste encore à finir : ${missing.map((m) => m.label).join(", ")}.`;
+}
+
+/** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
+export class BusyError extends Error {}
+
 /** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
+  private readonly interviewing = new Set<string>();
   readonly store: ProjectStore;
   readonly bus: ProgressBus;
   readonly sbx: Sbx;
@@ -121,11 +130,22 @@ export class Factory {
     if (!phases.includes(phase)) throw new Error(`Action impossible en phase « ${phase} ».`);
   }
 
+  /** Un seul tour d'entretien à la fois par projet : sinon les réponses se croisent et la fiche s'écrase. */
+  private async exclusiveTurn<T>(slug: string, run: () => Promise<T>): Promise<T> {
+    if (this.interviewing.has(slug)) throw new BusyError("Attends la réponse à ton dernier message avant d'en envoyer un autre.");
+    this.interviewing.add(slug);
+    try {
+      return await run();
+    } finally {
+      this.interviewing.delete(slug);
+    }
+  }
+
   /** Phase 1 : un message de l'enfant à l'Interviewer. */
   async specMessage(slug: string, text: string) {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
-    return this.workshops(project).spec.message(text);
+    return this.exclusiveTurn(slug, () => this.workshops(project).spec.message(text));
   }
 
   /** Fin de la phase 1 : rédaction contrôlée, carte d'identité, passage à la porte 1. */
@@ -133,14 +153,18 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
     const { spec } = this.workshops(project);
-    if (!isComplete(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS)) {
-      return { ok: false as const, issues: ["La fiche du jeu n'est pas encore complète."] };
-    }
-    const drafted = await spec.draft();
-    if (!drafted.ok) return drafted;
-    const card = await spec.kidCard();
-    this.applyEvent(project, { type: "specReady" });
-    return { ok: true as const, card };
+    return this.exclusiveTurn(slug, async () => {
+      const sheet = spec.files.readSheet(SPEC_SLOTS);
+      if (!isComplete(sheet, SPEC_SLOTS)) {
+        const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
+        return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
+      }
+      const drafted = await spec.draft();
+      if (!drafted.ok) return drafted;
+      const card = await spec.kidCard();
+      this.applyEvent(project, { type: "specReady" });
+      return { ok: true as const, card };
+    });
   }
 
   /** Porte 1 : décision de l'enfant, avec trace de la présence d'un adulte. */
@@ -164,7 +188,7 @@ export class Factory {
   async designMessage(slug: string, text: string) {
     const project = this.store.open(slug);
     this.expectPhase(project, "designInterview");
-    return this.workshops(project).design.message(text);
+    return this.exclusiveTurn(slug, () => this.workshops(project).design.message(text));
   }
 
   /** Fin de la phase 3 : jetons, design.md et maquettes, passage à la porte 2. */
@@ -172,13 +196,17 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "designInterview");
     const { design } = this.workshops(project);
-    if (!isComplete(design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS)) {
-      return { ok: false as const, issues: ["La fiche de style n'est pas encore complète."] };
-    }
-    const drafted = await design.draft();
-    if (!drafted.ok) return drafted;
-    this.applyEvent(project, { type: "designReady" });
-    return { ok: true as const };
+    return this.exclusiveTurn(slug, async () => {
+      const sheet = design.files.readSheet(DESIGN_SLOTS);
+      if (!isComplete(sheet, DESIGN_SLOTS)) {
+        const missing = missingSlots(sheet, DESIGN_SLOTS).map((m) => ({ id: m.id, label: m.label }));
+        return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
+      }
+      const drafted = await design.draft();
+      if (!drafted.ok) return drafted;
+      this.applyEvent(project, { type: "designReady" });
+      return { ok: true as const };
+    });
   }
 
   mockupPath(slug: string): string {
