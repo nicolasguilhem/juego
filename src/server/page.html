@@ -110,6 +110,7 @@
   .sheet { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
   .sheet li { padding: 0.45rem 0.7rem; border-radius: var(--radius-small); border: 2px solid var(--sky); font-size: 1rem; }
   .sheet li[data-status=confirmed] { border-color: var(--done); }
+  .sheet li[data-status=empty], .sheet li[data-status=proposed] { border-style: dashed; }
   .sheet li strong { display: block; }
   .card { display: grid; gap: 0.6rem; }
   .card h3 { margin: 0; font-size: 1.6rem; }
@@ -336,9 +337,9 @@
   let parentSession = null, lastParentUse = 0;
   const IDLE_MS = 10 * 60 * 1000;
 
-  async function api(path, body) {
+  async function api(path, body, timeoutMs) {
     const headers = parentSession ? { "X-Juego-Parent": parentSession } : {};
-    const res = await fetch(path, body === undefined ? { headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Juego-Token": TOKEN }, body: JSON.stringify(body) });
+    const res = await fetch(path, body === undefined ? { headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Juego-Token": TOKEN }, body: JSON.stringify(body), signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined });
     const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
     if (res.status === 401 && path.startsWith("/api/parent/") && !path.endsWith("/connexion")) lockParent();
     if (!res.ok) throw new Error((data && data.error) || data || "Erreur");
@@ -385,6 +386,13 @@
     chat.scrollTop = chat.scrollHeight;
   }
 
+  const REPLY_TIMEOUT_MS = 120000;
+  let awaitingReply = false;
+  function setAwaiting(on) {
+    awaitingReply = on;
+    for (const el of [$("message"), $("send"), $("draft"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
+  }
+
   function renderQuick(replies) {
     const quick = $("quick");
     quick.innerHTML = "";
@@ -392,6 +400,7 @@
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = r;
+      b.disabled = awaitingReply;
       b.addEventListener("click", () => sendMessage(r));
       quick.appendChild(b);
     }
@@ -520,30 +529,42 @@
 
   async function sendMessage(text) {
     const project = currentProject();
-    if (!project || !text.trim()) return;
+    if (!project || !text.trim() || awaitingReply) return;
     $("chat-error").textContent = "";
     $("message").value = "";
+    setAwaiting(true);
     const phase = snapshot.meta.state.phase;
     const chat = $("chat");
     const li = document.createElement("li"); li.className = "kid"; li.textContent = text; chat.appendChild(li);
     const thinking = document.createElement("li"); thinking.className = "factory"; thinking.textContent = "…"; chat.appendChild(thinking);
     chat.scrollTop = chat.scrollHeight;
     try {
-      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text });
+      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
+      setAwaiting(false);
       await refresh();
-    } catch (e) { thinking.remove(); $("chat-error").textContent = e.message; }
+    } catch (e) {
+      thinking.remove();
+      $("chat-error").textContent = e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Réessaie !" : e.message;
+      setAwaiting(false);
+      // Le tour a pu se terminer côté serveur : on relit la discussion pour ne rien dupliquer.
+      refresh().catch(() => {});
+    }
   }
 
   async function draft() {
     const project = currentProject();
     const phase = snapshot.meta.state.phase;
+    if (awaitingReply) return;
     $("chat-error").textContent = "";
     $("now").textContent = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu…";
     document.body.classList.add("working");
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
-      if (!result.ok) $("chat-error").textContent = result.issues[0] ?? "Il manque encore quelque chose.";
+      if (!result.ok) {
+        $("chat-error").textContent = result.issues[0] ?? "Il manque encore quelque chose.";
+        if (result.missing && result.missing.length) { document.body.classList.remove("working"); await refresh(); return sendMessage(`Il reste : ${result.missing[0]}. On continue ?`); }
+      }
     } catch (e) { $("chat-error").textContent = e.message; }
     document.body.classList.remove("working");
     refresh();

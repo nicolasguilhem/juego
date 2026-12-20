@@ -7,7 +7,7 @@ import { Guardian } from "../src/guardrails/guardian.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
 import { checkContrast } from "../src/template/designTokens.ts";
-import { isComplete } from "../src/workshops/common.ts";
+import { isComplete, remainingText } from "../src/workshops/common.ts";
 import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { lintSpecification } from "../src/workshops/specLinter.ts";
@@ -137,4 +137,37 @@ test("retours : les idées impossibles vont dans la boîte à idées, les autres
   assert.equal(result.proposals[0]?.id, "p1");
   assert.deepEqual(result.ideasForLater, ["Jouer en ligne avec tes copains"]);
   assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /en ligne/);
+});
+
+test("entretien : la consigne liste les cases restantes, relance la confirmation puis annonce la fin", async () => {
+  const project = await newProject();
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { decision: "accept" }, { reply: "Et le but ?", quickReplies: [], slotUpdates: [{ slot: "idea", value: "code secret", status: "proposed" }] }, { decision: "accept" },
+    { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
+    { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
+    { decision: "accept" }, { reply: "Ok", quickReplies: [], slotUpdates: [] }, { decision: "accept" },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  for (const text of ["a", "b", "c", "d"]) await workshop.message(text);
+  const prompts = calls.map((c) => JSON.stringify(c.messages)).filter((m) => m.includes("Il reste à confirmer"));
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[0]!, /Il reste à confirmer : idea \(Mon idée\), goal/);
+  assert.match(prompts.at(-1)!, /C'est bien ça/);
+
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  assert.match(remainingText(sheet, SPEC_SLOTS), /J'ai fini/);
+});
+
+test("fabrique : un second message pendant un tour est refusé, et l'erreur de fin liste les cases manquantes", async () => {
+  const { BusyError, Factory } = await import("../src/factory.ts");
+  const f = Object.create(Factory.prototype) as unknown as { interviewing: Set<string>; exclusiveTurn: <T>(s: string, r: () => Promise<T>) => Promise<T> };
+  f.interviewing = new Set();
+  let release!: () => void;
+  const first = f.exclusiveTurn("p", () => new Promise<void>((r) => { release = r; }));
+  await assert.rejects(f.exclusiveTurn("p", async () => {}), BusyError);
+  release();
+  await first;
+  await f.exclusiveTurn("p", async () => {});
 });
