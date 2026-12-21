@@ -53,7 +53,8 @@ export function startServer(
     detach?.();
     factory = next;
     detach = next.bus.onProgress((event) => {
-      const payload = `data: ${JSON.stringify(event)}\n\n`;
+      // Le flux n'exige ni jeton ni session : il ne porte jamais de détail technique (le parent les lit dans le fil).
+      const payload = `data: ${JSON.stringify(kidView(event as unknown as Record<string, unknown>))}\n\n`;
       for (const client of clients) client.write(payload);
     });
   };
@@ -285,13 +286,15 @@ class HttpError extends Error {
   }
 }
 
+const MAX_FEED = 500;
+
 /** Avancement d'un projet : stations, étapes validées, versions, derniers événements et motif de blocage. */
 function progressOf(factory: Factory, slug: string, running: boolean, parent: boolean) {
   const project = factory.store.open(slug);
   const meta = project.readMeta();
   const shown = new Set(["phase", "stepMerged", "build", "gate", "gameLaunched", "gameClosed", "feedbackApplied", "paused", "stepFailed", "specRejected"]);
-  const events = project
-    .readJournal()
+  const journal = project.readJournal();
+  const events = journal
     .filter((entry) => shown.has(entry.kind))
     .slice(-60)
     .map(({ at, kind, ...rest }) => ({ at, kind, ...(parent ? rest : { phase: rest.phase, step: rest.step }) }));
@@ -309,9 +312,9 @@ function progressOf(factory: Factory, slug: string, running: boolean, parent: bo
     running,
     events,
     // Fil complet de la fabrication, relu dans le journal : le détail technique est réservé au parent.
-    feed: project
-      .readJournal()
+    feed: journal
       .filter((entry) => entry.kind === "progress" && entry.event)
+      .slice(-MAX_FEED)
       .map((entry) => ({ at: entry.at, event: parent ? entry.event : kidView(entry.event as Record<string, unknown>) })),
   };
 }

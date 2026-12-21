@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { OpencodeAgent, sandboxKeyEnv } from "./agent/opencode.ts";
 import { type FactoryConfig, providerById } from "./config.ts";
@@ -10,6 +10,7 @@ import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts
 import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
 import { LlmTestReviewer } from "./pipeline/testReviewer.ts";
 import { SandboxVerifier } from "./pipeline/verifier.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { RecordingRunner } from "./process/recordingRunner.ts";
 import type { CommandRunner } from "./process/runner.ts";
 import { ProgressBus } from "./progress/events.ts";
@@ -64,6 +65,8 @@ export class Factory {
   private readonly env: Record<string, string | undefined>;
   private readonly runner: CommandRunner;
   private readonly recorder: RecordingRunner;
+  /** Projet en cours de fabrication dans le contexte asynchrone courant (plusieurs fabrications peuvent coexister). */
+  private readonly fabricating = new AsyncLocalStorage<Project>();
 
   constructor(
     readonly config: FactoryConfig,
@@ -72,10 +75,11 @@ export class Factory {
   ) {
     this.recorder = new RecordingRunner(runner);
     this.runner = this.recorder;
-    this.store = new ProjectStore(config.projectsDir, runner);
+    this.store = new ProjectStore(config.projectsDir, this.recorder);
     this.bus = options.bus ?? new ProgressBus();
+    this.bus.onProgress((event) => this.fabricating.getStore()?.journal({ kind: "progress", event }));
     this.env = options.env ?? process.env;
-    this.sbx = new Sbx(runner, {
+    this.sbx = new Sbx(this.recorder, {
       command: config.sandbox.sbxCommand,
       flutterKit: resolveKit(config.sandbox.flutterKit),
       agentWorkload: config.sandbox.agentWorkload,
@@ -352,20 +356,23 @@ export class Factory {
     }
     // Tout ce qui se passe pendant la fabrication est consigné dans le journal du projet :
     // messages de progression (avec détails techniques) et processus lancés.
-    const detach = this.bus.onProgress((event) => project.journal({ kind: "progress", event }));
-    this.recorder.setSink((record) => project.journal({ ...record }));
-    project.journal({ kind: "fabricationStarted", iteration: meta.state.iteration, changes });
-    try {
-      const result = await this.runFabrication(project, meta, changes);
-      project.journal({ kind: "fabricationFinished", status: result.status });
-      return result;
-    } catch (error) {
-      project.journal({ kind: "fabricationError", message: (error as Error).message });
-      throw error;
-    } finally {
-      this.recorder.setSink(null);
-      detach();
-    }
+    // Chaque fabrication a son propre contexte asynchrone : ses processus et ses messages vont à son seul journal.
+    return this.fabricating.run(project, () =>
+      this.recorder.withSink(
+        (record) => project.journal({ ...record }),
+        async () => {
+          project.journal({ kind: "fabricationStarted", iteration: meta.state.iteration, changes });
+          try {
+            const result = await this.runFabrication(project, meta, changes);
+            project.journal({ kind: "fabricationFinished", status: result.status });
+            return result;
+          } catch (error) {
+            project.journal({ kind: "fabricationError", message: (error as Error).message });
+            throw error;
+          }
+        },
+      ),
+    );
   }
 
   private async runFabrication(project: Project, meta: ProjectMeta, changes: string[]): Promise<FabricateResult> {
@@ -501,7 +508,13 @@ export class Factory {
       });
     }
     // En mode clone, sbx recrée dans la VM le chemin de l'hôte : sous /root, l'utilisateur de la VM ne peut pas l'écrire.
-    const underRoot = this.config.projectsDir === "/root" || this.config.projectsDir.startsWith("/root/");
+    let projectsReal = this.config.projectsDir;
+    try {
+      projectsReal = realpathSync(this.config.projectsDir);
+    } catch {
+      // Dossier pas encore créé : on garde le chemin configuré.
+    }
+    const underRoot = [this.config.projectsDir, projectsReal].some((p) => p === "/root" || p.startsWith("/root/"));
     checks.push({
       id: "projets-hors-root",
       ok: !underRoot,

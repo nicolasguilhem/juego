@@ -12,10 +12,10 @@ test("RecordingRunner consigne les processus sans jamais enregistrer l'entrée s
   const runner = new RecordingRunner(inner);
   const records: ProcessRecord[] = [];
   await runner.run("sbx", ["secret", "set-custom"], { stdin: "cle-secrete" });
-  runner.setSink((r) => records.push(r));
-  await runner.run("sbx", ["secret", "set-custom", "--value-stdin"], { stdin: "cle-secrete" });
-  await runner.run("sbx", ["boom", "x".repeat(1000)]);
-  runner.setSink(null);
+  await runner.withSink((r) => records.push(r), async () => {
+    await runner.run("sbx", ["secret", "set-custom", "--value-stdin"], { stdin: "cle-secrete" });
+    await runner.run("sbx", ["boom", "x".repeat(1000)]);
+  });
   await runner.run("sbx", ["ignoré"]);
 
   assert.equal(records.length, 2, "rien n'est consigné hors de la période active");
@@ -29,7 +29,18 @@ test("RecordingRunner consigne les processus sans jamais enregistrer l'entrée s
 test("RecordingRunner consigne aussi un processus qui ne démarre pas", async () => {
   const runner = new RecordingRunner({ run: async () => { throw new Error("ENOENT"); } });
   const records: ProcessRecord[] = [];
-  runner.setSink((r) => records.push(r));
-  await assert.rejects(runner.run("absent", []), /ENOENT/);
+  await runner.withSink((r) => records.push(r), () => assert.rejects(runner.run("absent", []), /ENOENT/));
   assert.equal(records[0]?.error, "ENOENT");
+});
+
+test("RecordingRunner garde séparées deux tâches simultanées", async () => {
+  const runner = new RecordingRunner({ run: async () => { await new Promise((r) => setTimeout(r, 5)); return result(0); } });
+  const a: ProcessRecord[] = [];
+  const b: ProcessRecord[] = [];
+  await Promise.all([
+    runner.withSink((r) => a.push(r), async () => { await runner.run("a", []); await runner.run("a", []); }),
+    runner.withSink((r) => b.push(r), async () => { await runner.run("b", []); }),
+  ]);
+  assert.deepEqual(a.map((r) => r.command), ["a", "a"]);
+  assert.deepEqual(b.map((r) => r.command), ["b"]);
 });

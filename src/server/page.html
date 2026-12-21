@@ -744,6 +744,7 @@
   }
 
   function addFeed(text, tech, kind) {
+    if (feedMuted) return;
     const li = document.createElement("li");
     if (kind) li.className = kind;
     li.textContent = text;
@@ -752,15 +753,28 @@
     $("feed").scrollTop = $("feed").scrollHeight;
   }
 
-  /* Rejoue le fil de fabrication conservé dans le journal du projet (survit au rechargement et au redémarrage). */
-  let feedKey = null;
-  async function loadFeed(slug) {
+  /* Rejoue le fil de fabrication conservé dans le journal du projet (survit au rechargement et au redémarrage).
+     Les événements en direct ne dessinent rien eux-mêmes : ils déclenchent un rechargement du fil, ce qui évite
+     les doublons et les pertes face à la lecture asynchrone. Une réponse pour un projet qui n'est plus affiché est ignorée. */
+  let feedKey = null, feedSeq = 0, feedTimer = null, feedMuted = false;
+  async function loadFeed(slug, force) {
     const key = slug + ":" + Boolean(parentSession);
-    if (key === feedKey) return;
+    if (!force && key === feedKey) return;
+    const seq = ++feedSeq;
     const data = await api(`/api/projets/${encodeURIComponent(slug)}/avancement`);
+    if (seq !== feedSeq || slug !== currentSlug()) return;
     feedKey = key;
     $("feed").replaceChildren();
     for (const entry of data.feed) onEvent(entry.event, true);
+  }
+  function scheduleFeedReload() {
+    clearTimeout(feedTimer);
+    feedTimer = setTimeout(() => { const slug = currentSlug(); if (slug) loadFeed(slug, true).catch(() => undefined); }, 300);
+  }
+  function onLiveEvent(e) {
+    feedMuted = true;
+    try { onEvent(e, false); } finally { feedMuted = false; }
+    scheduleFeedReload();
   }
 
   function onEvent(e, replay) {
@@ -769,7 +783,7 @@
       case "attempt": if (e.attempt > 1) addFeed(`Nouvel essai (${e.attempt} sur ${e.maxAttempts})`, "", "retry"); break;
       case "agentActivity": addFeed(e.kidMessage, e.technical); break;
       case "checking": addFeed(e.kidMessage + "…"); break;
-      case "checkResult": addFeed(e.kidMessage, e.details.join("\n"), e.ok ? "success" : "retry"); break;
+      case "checkResult": addFeed(e.kidMessage, (e.details ?? []).join("\n"), e.ok ? "success" : "retry"); break;
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": if (!replay) $("bar").style.width = "100%"; addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
@@ -1180,7 +1194,7 @@
 
   loadState().then((incomplete) => showView(incomplete ? "start" : "projects"));
 
-  new EventSource("/api/evenements").onmessage = (msg) => onEvent(JSON.parse(msg.data));
+  new EventSource("/api/evenements").onmessage = (msg) => onLiveEvent(JSON.parse(msg.data));
   setInterval(() => { if (currentView === "play" && !document.querySelector("dialog[open]") && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") refresh(); }, 15000);
 </script>
 </body>

@@ -96,9 +96,10 @@ export class Fabrication {
         if (!(error instanceof CommandError)) throw error;
         const limit = this.deps.config.pipeline.maxInfraRetries;
         const detail = error.message;
-        this.project.journal({ kind: "infraError", step: step.id, attempt, retry: infraRetries + 1, maxRetries: limit, message: detail });
-        if (infraRetries >= limit) {
-          reports.push(`Erreur d'infrastructure après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`);
+        const final = infraRetries >= limit;
+        this.project.journal({ kind: "infraError", step: step.id, attempt, retry: final ? undefined : infraRetries + 1, maxRetries: limit, final, message: detail });
+        if (final) {
+          reports.push(`Erreur d'infrastructure, abandon après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`);
           return { ok: false, attempts: attempt, report: reports.join("\n\n") };
         }
         const delay = this.deps.config.pipeline.infraRetryDelayMs * 2 ** infraRetries;
@@ -260,9 +261,14 @@ export class Fabrication {
 
       // 7. Fusion en avance rapide, verrouillage, commit de la progression.
       await git.fastForward("main", candidate);
-      this.lockAfterStep(step, worktree);
-      this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
-      await git.tag(`etape-${step.id}`);
+      try {
+        this.lockAfterStep(step, worktree);
+        this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
+        await git.tag(`etape-${step.id}`);
+      } catch (error) {
+        // L'étape est déjà fusionnée : la rejouer refairait le travail sur un main modifié. Pas de nouvelle tentative.
+        throw new PostMergeError(step.id, error);
+      }
       this.project.journal({ kind: "stepMerged", step: step.id, attempt, commit: candidate });
       bus.emitProgress({ type: "checkResult", stepId: step.id, ok: true, kidMessage: CHECK_MESSAGES.passed, details: [] });
       return { ok: true, commit: candidate };
@@ -308,6 +314,13 @@ export class Fabrication {
   private async journalBlockedNetwork(stepId: string): Promise<void> {
     const log = await this.deps.sbx.policyLog().catch(() => ({ allowed: [], blocked: [] }));
     if (log.blocked.length > 0) this.project.journal({ kind: "networkBlocked", step: stepId, blocked: log.blocked.slice(0, 50) });
+  }
+}
+
+/** Échec après la fusion d'une étape : jamais rejoué automatiquement. */
+export class PostMergeError extends Error {
+  constructor(stepId: string, cause: unknown) {
+    super(`L'étape « ${stepId} » est fusionnée mais sa finalisation a échoué : ${(cause as Error).message}`);
   }
 }
 

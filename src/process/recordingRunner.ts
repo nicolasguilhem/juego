@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CommandRunner, RunOptions, RunResult } from "./runner.ts";
 
 export interface ProcessRecord {
@@ -27,17 +28,18 @@ function tail(text: string, size: number): string | undefined {
 /**
  * Enveloppe de CommandRunner qui consigne chaque processus lancé (commande,
  * arguments tronqués, code, durée, fin des sorties en cas d'échec) vers un
- * « puits » activé pour la durée d'une tâche. L'entrée standard n'est jamais
+ * « puits » propre au contexte asynchrone de la tâche (donc sans mélange entre
+ * deux tâches simultanées). L'entrée standard n'est jamais
  * consignée : c'est par elle que passent les secrets.
  */
 export class RecordingRunner implements CommandRunner {
-  private sink: ((record: ProcessRecord) => void) | null = null;
+  private readonly sinks = new AsyncLocalStorage<(record: ProcessRecord) => void>();
 
   constructor(private readonly inner: CommandRunner) {}
 
-  /** Active (ou coupe, avec null) la consignation ; renvoie le puits précédent. */
-  setSink(sink: ((record: ProcessRecord) => void) | null): void {
-    this.sink = sink;
+  /** Exécute `task` en consignant dans `sink` les processus lancés depuis son contexte asynchrone. */
+  withSink<T>(sink: (record: ProcessRecord) => void, task: () => Promise<T>): Promise<T> {
+    return this.sinks.run(sink, task);
   }
 
   async run(command: string, args: string[], options?: RunOptions): Promise<RunResult> {
@@ -46,7 +48,7 @@ export class RecordingRunner implements CommandRunner {
     try {
       const result = await this.inner.run(command, args, options);
       const failed = result.exitCode !== 0 || result.timedOut;
-      this.sink?.({
+      this.sinks.getStore()?.({
         ...base,
         exitCode: result.exitCode,
         timedOut: result.timedOut || undefined,
@@ -56,7 +58,7 @@ export class RecordingRunner implements CommandRunner {
       });
       return result;
     } catch (error) {
-      this.sink?.({ ...base, durationMs: Math.round(performance.now() - startedAt), error: (error as Error).message });
+      this.sinks.getStore()?.({ ...base, durationMs: Math.round(performance.now() - startedAt), error: (error as Error).message });
       throw error;
     }
   }

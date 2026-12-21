@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CommandError, type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
@@ -120,12 +120,28 @@ export class Sbx {
     try {
       const path = this.options.daemonLogPath ?? join(homedir(), ".local", "state", "sandboxes", "sandboxes", "sandboxd", "daemon.log");
       if (!existsSync(path)) return undefined;
-      const lines = readFileSync(path, "utf8").split("\n");
+      // Seule la fin du journal compte : on ne lit que les derniers 512 Kio.
+      const size = statSync(path).size;
+      const length = Math.min(size, 512 * 1024);
+      const fd = openSync(path, "r");
+      let text: string;
+      try {
+        const buffer = Buffer.alloc(length);
+        readSync(fd, buffer, 0, length, size - length);
+        text = buffer.toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+      const lines = text.split("\n");
       for (let i = lines.length - 1; i >= 0 && i > lines.length - 2000; i--) {
         const line = lines[i] ?? "";
         if (!line.includes("create sandbox failed") || !line.includes(`"runtime":"${name}"`)) continue;
-        const message = (JSON.parse(line) as { error?: string }).error ?? "";
-        return message.replace(/[^\P{C}\n]+/gu, " ").slice(0, 1500);
+        try {
+          const message = (JSON.parse(line) as { error?: string }).error ?? "";
+          return message.replace(/[^\P{C}\n]+/gu, " ").slice(0, 1500);
+        } catch {
+          // Ligne tronquée ou mal formée : on continue vers une ligne plus ancienne.
+        }
       }
     } catch {
       // Le journal du démon est un bonus de diagnostic.
