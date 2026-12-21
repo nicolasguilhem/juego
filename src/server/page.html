@@ -318,10 +318,6 @@
         <p class="error" id="check-error" role="alert"></p><p id="check-summary" class="ok-text" role="status"></p>
         <div class="row-actions"><button class="primary" id="check-play" type="button" hidden>Tout est prêt : commencer à jouer</button></div>
       </section>
-      <section><h2>Affichage</h2>
-        <label class="toggle"><input type="checkbox" id="details"> Voir les détails techniques</label>
-        <p class="empty">Ajoute, sous les messages de fabrication, ce que fait l'agent et le détail des contrôles.</p>
-      </section>
       <section><h2>Code parent</h2>
         <div class="grid2"><label class="field">Code actuel<input type="password" id="code-old" autocomplete="off"></label><label class="field">Nouveau code<input type="password" id="code-new" autocomplete="off"></label></div>
         <div class="row-actions"><button class="secondary" id="code-change" type="button">Changer le code</button></div><p class="error" id="code-change-error" role="alert"></p>
@@ -760,7 +756,7 @@
       case "checkResult": addFeed(e.kidMessage, e.details.join("\n"), e.ok ? "success" : "retry"); break;
       case "building": case "info": $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": $("bar").style.width = "100%"; addFeed("Ton jeu est prêt !", e.path, "success"); refresh(); break;
-      case "needsAdult": $("adult").classList.add("visible"); $("adult-text").textContent = e.kidMessage; addFeed(e.kidMessage, e.report, "retry"); refresh(); break;
+      case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); refresh(); break;
     }
   }
@@ -795,11 +791,8 @@
     try { await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/supprimer`, {}); $("project").value = ""; showView("projects"); } catch (e) { $("game-parent-error").textContent = e.message; }
   });
   function applyDetails() {
-    const on = Boolean(parentSession) && localStorage.getItem("juego.details") === "1";
-    document.body.classList.toggle("details", on);
-    $("details").checked = localStorage.getItem("juego.details") === "1";
+    document.body.classList.toggle("details", Boolean(parentSession));
   }
-  $("details").addEventListener("change", (ev) => { localStorage.setItem("juego.details", ev.target.checked ? "1" : "0"); applyDetails(); });
 
 
   /* ---------- Application : onglets, espace parent, configuration, vérification, avancement ---------- */
