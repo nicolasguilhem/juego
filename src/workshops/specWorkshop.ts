@@ -123,6 +123,7 @@ export class SpecWorkshop {
         guardian: this.deps.guardian,
         files: this.files,
         slots: SPEC_SLOTS,
+        finishLabel: "Sauvegarder la fiche du jeu",
         role: "interviewer",
         systemPrompt: specInterviewPrompt(state.revision ? state.lastReason : undefined),
         iteration: state.iteration,

@@ -102,6 +102,7 @@ export class DesignWorkshop {
         guardian: this.deps.guardian,
         files: this.files,
         slots: DESIGN_SLOTS,
+        finishLabel: "Sauvegarder le style",
         role: "designer",
         systemPrompt: designInterviewPrompt(state.revision ? state.lastReason : undefined),
         iteration: state.iteration,

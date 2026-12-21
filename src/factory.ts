@@ -283,6 +283,8 @@ export class Factory {
       designChat: w.design.files.readHistory(meta.state.iteration),
       specSheet: w.spec.files.readSheet(SPEC_SLOTS),
       designSheet: w.design.files.readSheet(DESIGN_SLOTS),
+      specComplete: isComplete(w.spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS),
+      designComplete: isComplete(w.design.files.readSheet(DESIGN_SLOTS), DESIGN_SLOTS),
       card: w.spec.readCard(),
       proposals: w.feedback.readProposals(),
       ideasForLater: readFileSync(project.ideasForLaterPath, "utf8"),

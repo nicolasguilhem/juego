@@ -249,7 +249,7 @@ test("entretien : la consigne liste les cases restantes, relance la confirmation
 
   const sheet = workshop.files.readSheet(SPEC_SLOTS);
   for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
-  assert.match(remainingText(sheet, SPEC_SLOTS), /J'ai fini/);
+  assert.match(remainingText(sheet, SPEC_SLOTS), /Sauvegarder la fiche du jeu/);
 });
 
 test("entretien : un second message pendant un tour est refusé", async () => {
