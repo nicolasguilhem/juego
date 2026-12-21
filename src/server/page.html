@@ -149,8 +149,8 @@
   .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .tabs button { min-height: 40px; padding-block: 0.25rem; background: var(--paper); color: var(--ink); border: 3px solid var(--ink-soft); font-size: 1rem; }
   .tabs button[aria-selected=true] { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); }
-  .tabs button.parent::before { content: "🔒 "; }
-  .tabs button.parent.open::before { content: "🔓 "; }
+  button.lock-toggle { min-height: 40px; min-width: 48px; padding: 0.25rem 0.75rem; font-size: 1.25rem; background: var(--paper); color: var(--ink); border: 3px solid var(--ink-soft); }
+  button.lock-toggle.open { background: var(--sun); border-color: var(--sun-deep); }
   .view { display: none; } .view.visible { display: block; }
   .page { padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem; display: grid; gap: 1rem; max-width: 70rem; }
   .page section { display: grid; gap: 0.75rem; align-content: start; }
@@ -213,8 +213,9 @@
   <button type="button" class="secondary back" id="back" hidden>← Retour à mes jeux</button>
 <nav class="tabs" role="tablist" aria-label="Les pages de juego" id="tabs">
   <button type="button" role="tab" data-view="start" id="tab-start" hidden>Démarrage</button>
-  <button type="button" role="tab" data-view="config" class="parent">Configuration</button>
+  <button type="button" role="tab" data-view="config" id="tab-config" hidden>⚙️ Configuration</button>
 </nav>
+  <button type="button" class="lock-toggle" id="parent-toggle" aria-pressed="false" title="Activer le mode parental" aria-label="Activer le mode parental">🔒</button>
   <select id="project" hidden aria-hidden="true" tabindex="-1"></select>
 </header>
 
@@ -309,10 +310,9 @@
 
 <div class="view" id="view-config">
   <div class="page">
-    <section id="config-lock" hidden></section>
-    <div id="config-content" hidden>
+    <div id="config-content">
       <section><h2>Configuration de juego</h2><p class="empty" id="config-path"></p><div id="config-form"></div>
-        <div class="row-actions"><button class="primary" id="config-save" type="button">Enregistrer</button><button class="secondary" id="parent-lock" type="button">Verrouiller l'espace parent</button></div>
+        <div class="row-actions"><button class="primary" id="config-save" type="button">Enregistrer</button></div>
         <p class="error" id="config-error" role="alert"></p><p class="ok-text" id="config-ok" role="status"></p>
       </section>
       <section id="check-section"><h2>Vérification de juego</h2>
@@ -366,7 +366,7 @@
 
 <dialog id="code-dialog" aria-labelledby="code-title">
   <h2 id="code-title">Code parent</h2>
-  <p>Un adulte doit taper le code parent.</p>
+  <p>Un adulte doit taper le code parent pour activer le mode parental.</p>
   <input type="password" id="code-input" autocomplete="off" aria-label="Code parent">
   <p class="error" id="code-error" role="alert"></p>
   <div class="row-actions"><button class="primary" id="code-ok" type="button">Valider</button><button class="secondary" id="code-cancel" type="button">Annuler</button></div>
@@ -854,8 +854,14 @@
     renderGameParent();
     document.querySelectorAll("#tabs button").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.view === currentView));
-      if (b.classList.contains("parent")) b.classList.toggle("open", Boolean(parentSession));
     });
+    $("tab-config").hidden = !parentSession;
+    const t = $("parent-toggle");
+    t.classList.toggle("open", Boolean(parentSession));
+    t.textContent = parentSession ? "🔓" : "🔒";
+    t.setAttribute("aria-pressed", String(Boolean(parentSession)));
+    const label = parentSession ? "Désactiver le mode parental" : "Activer le mode parental";
+    t.title = label; t.setAttribute("aria-label", label);
   }
 
   function updateHeader() {
@@ -888,7 +894,11 @@
     if (view === "start") renderStart();
     if (view === "play") refresh();
     if (view === "projects") renderProjects();
-    if (view === "config") guard("config", () => { resetCheck(); return loadConfigForm(); });
+    if (view === "config") {
+      if (!parentSession) return showView("projects");
+      $("config-content").hidden = false;
+      Promise.resolve().then(() => { resetCheck(); return loadConfigForm(); }).catch((e) => { $("config-error").textContent = e.message; });
+    }
   }
 
   /* --- verrou parent --- */
@@ -896,7 +906,20 @@
     parentSession = null;
     applyDetails();
     updateTabs();
-    if (currentView === "config") showView(currentView);
+    if (currentView === "config") showView("projects");
+  }
+
+  /** Cadenas : active le mode parental (popin de code, on reste sur l'écran courant) ou le désactive. */
+  async function toggleParent() {
+    if (parentSession) { try { await api("/api/parent/deconnexion", {}); } catch {} lockParent(); return; }
+    if (!appState.parentCodeSet) { showView("start"); return; }
+    try { await ensureParent(); } catch { /* annulé */ }
+  }
+
+  /** Ouvre la configuration, après la popin de code si le mode parental n'est pas actif. */
+  async function openConfig(view = "config") {
+    try { await ensureParent(); } catch { return; }
+    return showView(view);
   }
 
   async function ensureParent() {
@@ -922,27 +945,6 @@
     });
   }
 
-  function lockForm(box, after) {
-    box.replaceChildren();
-    box.hidden = false;
-    if (!appState.parentCodeSet) { box.append(h("h2", {}, "Espace parent"), h("p", {}, "Choisis d'abord le code parent dans l'onglet Démarrage.")); return; }
-    const input = h("input", { type: "password", autocomplete: "off" });
-    const error = h("p", { class: "error", role: "alert" });
-    const go = async () => {
-      try { const r = await api("/api/parent/connexion", { code: input.value }); parentSession = r.session; lastParentUse = Date.now(); updateTabs(); after(); }
-      catch (e) { error.textContent = e.message; }
-    };
-    input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
-    box.append(h("h2", {}, "Espace parent"), h("p", {}, "Cette page est réservée aux adultes. Tape le code parent."), field("Code parent", input), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: go }, "Déverrouiller")), error);
-    box.hidden = false;
-  }
-
-  function guard(view, loader) {
-    const lock = $(view + "-lock"), content = $(view + "-content");
-    if (parentSession) { lock.hidden = true; content.hidden = false; Promise.resolve(loader()).catch((e) => { const err = content.querySelector(".error"); if (err) err.textContent = e.message; }); }
-    else { content.hidden = true; lockForm(lock, () => showView(view)); }
-  }
-
   /* --- démarrage --- */
   function renderStart() {
     const box = $("start-box");
@@ -958,11 +960,11 @@
         h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: async () => {
           error.textContent = "";
           if (a.value !== b.value) { error.textContent = "Les deux codes ne sont pas identiques."; return; }
-          try { const r = await api("/api/parent/code", { code: a.value, setup: setup.value }); parentSession = r.session; lastParentUse = Date.now(); await loadState(); renderStart(); } catch (e) { error.textContent = e.message; }
+          try { const r = await api("/api/parent/code", { code: a.value, setup: setup.value }); parentSession = r.session; lastParentUse = Date.now(); await loadState(); updateTabs(); renderStart(); } catch (e) { error.textContent = e.message; }
         } }, "Choisir ce code")), error);
     } else if (!appState.configured) {
       section.append(h("p", {}, "Étape 2 sur 3. Un adulte configure les fournisseurs de modèles et les réglages de l'atelier."),
-        h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => showView("config") }, "Configurer juego")));
+        h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => openConfig() }, "Configurer juego")));
     } else {
       section.append(h("p", {}, "Étape 3 sur 3. Vérifions que tout fonctionne."), h("div", { class: "row-actions" }, h("button", { class: "primary", type: "button", onclick: () => goCheck() }, "Vérifier juego")));
     }
@@ -1079,7 +1081,7 @@
   }
 
   async function goCheck() {
-    await showView("config");
+    await openConfig();
     $("check-section").scrollIntoView({ block: "start" });
   }
 
@@ -1176,9 +1178,9 @@
   });
 
   /* --- câblage --- */
-  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => (b.dataset.view === "config" ? openConfig() : showView(b.dataset.view))));
   $("config-save").addEventListener("click", saveConfig);
-  $("parent-lock").addEventListener("click", async () => { try { await api("/api/parent/deconnexion", {}); } catch {} lockParent(); });
+  $("parent-toggle").addEventListener("click", toggleParent);
   $("code-change").addEventListener("click", async () => {
     $("code-change-error").textContent = "";
     try { const r = await api("/api/parent/code/changer", { old: $("code-old").value, code: $("code-new").value }); parentSession = r.session; $("code-old").value = ""; $("code-new").value = ""; $("code-change-error").textContent = "Code changé."; }
@@ -1187,7 +1189,7 @@
   $("check-run").addEventListener("click", runCheck);
   $("check-install").addEventListener("click", runInstall);
   $("check-play").addEventListener("click", () => showView("projects"));
-  $("adult-open").addEventListener("click", () => showView("config"));
+  $("adult-open").addEventListener("click", () => openConfig());
   for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => { if (parentSession) lastParentUse = Date.now(); });
   setInterval(() => { if (parentSession && Date.now() - lastParentUse > IDLE_MS) lockParent(); }, 15000);
   setInterval(() => { if (currentView === "projects" && !document.querySelector("dialog[open]")) renderProjects(); }, 5000);
