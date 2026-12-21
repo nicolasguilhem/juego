@@ -169,7 +169,7 @@ ${locked}
 3. Aucune dépendance nouvelle. Aucun accès réseau. N'utilise jamais dart:io, dart:ffi, dart:isolate, ni d'image bitmap ou de police externe.
 4. Toute chaîne affichée ou libellé d'accessibilité va dans lib/l10n/app_fr.arb, en français simple et bienveillant.
 5. Respecte les couches : ui → game → core ; lib/core est du Dart pur sans aucun import de package.
-6. Avant de terminer : \`flutter pub get --offline\`, \`flutter analyze --no-pub\` puis \`flutter test --no-pub\`. \`flutter analyze\` doit être vert. \`flutter test\` doit l'être aussi, SAUF si l'énoncé de l'étape dit que des tests rouges sont attendus : alors laisse-les échouer et ne les désactive jamais (pas de skip). Si \`flutter pub get --offline\` échoue, ne tente pas de le réparer : juego résout les paquets lui-même, continue avec \`--no-pub\`.
+6. Avant de terminer : \`flutter pub get --offline\`, \`flutter analyze --no-pub\` puis \`flutter test --no-pub\`. \`flutter analyze\` doit être vert. \`flutter test\` doit l'être aussi, SAUF si l'énoncé de l'étape dit que des tests rouges sont attendus : alors laisse-les échouer et ne les désactive jamais (pas de skip). Si \`flutter pub get --offline\` échoue, ne tente pas de le réparer et n'utilise plus \`--no-pub\` : lance \`flutter analyze\` et \`flutter test\` normalement ; si les paquets restent introuvables, écris-le dans ton compte rendu au lieu de t'acharner (juego résout les paquets lui-même).
 7. Tu n'as pas besoin de faire de commit : juego s'en charge.
 8. Termine par un compte rendu de trois lignes maximum.
 

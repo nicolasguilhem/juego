@@ -331,7 +331,7 @@ const SKIP_PATTERNS = [/\bskip\s*:/, /@Skip\b/, /\bmarkTestSkipped\b/];
  * chaînes sont ignorés.
  */
 export function checkSkippedTests(rel: string, content: string): Violation[] {
-  const code = stripComments(content).replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, '""');
+  const code = stripCommentsAndStrings(content);
   if (!SKIP_PATTERNS.some((re) => re.test(code))) return [];
   return [
     {
@@ -370,6 +370,44 @@ export function readArb(dir: string): { strings: Array<{ key: string; value: str
 
 function isGenerated(rel: string): boolean {
   return rel.startsWith("lib/l10n/") || rel.endsWith(".g.dart") || rel.endsWith(".freezed.dart");
+}
+
+/**
+ * Retire commentaires et contenu des chaînes Dart en un seul passage : un `//`
+ * dans une chaîne n'est pas un commentaire, un guillemet dans un commentaire
+ * n'ouvre pas de chaîne.
+ */
+export function stripCommentsAndStrings(code: string): string {
+  let out = "";
+  let i = 0;
+  const n = code.length;
+  while (i < n) {
+    const c = code[i]!;
+    const next = code[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < n && code[i] !== "\n") i++;
+    } else if (c === "/" && next === "*") {
+      const end = code.indexOf("*/", i + 2);
+      i = end === -1 ? n : end + 2;
+      out += " ";
+    } else if (c === "'" || c === '"') {
+      const raw = /r$/.test(out) && !/[A-Za-z0-9_$]r$/.test(out);
+      const triple = code.startsWith(c.repeat(3), i);
+      const quote = triple ? c.repeat(3) : c;
+      i += quote.length;
+      while (i < n && !code.startsWith(quote, i)) {
+        if (code[i] === "\\" && !raw) i++;
+        else if (!triple && code[i] === "\n") break;
+        i++;
+      }
+      i = Math.min(n, i + (code.startsWith(quote, i) ? quote.length : 0));
+      out += '""';
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
 }
 
 export function stripComments(code: string): string {
