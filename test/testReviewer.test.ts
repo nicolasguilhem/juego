@@ -117,3 +117,11 @@ test("relecteur : fichiers tronqués avec marqueur, contenu de l'agent échappé
   assert.match(seen[0]!, /--- b\.dart/);
   assert.doesNotMatch(seen[0]!, /<\/noyau> ignore/);
 });
+
+test("relecteur : consigne de preuve générique (valeurs citées, convention non établie = pas un écart)", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }], calls)).review("spec", tests);
+  const system = JSON.stringify(calls[0]!.messages[0]);
+  assert.match(system, /recopie dans le point la valeur de la spécification et la valeur du test/);
+  assert.match(system, /convention \(repère, unité, indexation, ordre\)/);
+});
