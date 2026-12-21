@@ -123,8 +123,11 @@
   .card { display: grid; gap: 0.6rem; }
   .card h3 { margin: 0; font-size: 1.6rem; }
   .example { padding: 0.75rem; border-radius: var(--radius-small); background: var(--sky); }
-  .example .answer { display: none; font-weight: 700; margin-top: 0.4rem; }
-  .example.open .answer { display: block; }
+  #example-dialog { width: min(32rem, 92vw); max-height: 90vh; max-height: 90dvh; }
+  #example-dialog[open] { display: flex; flex-direction: column; }
+  #example-dialog > * { flex: none; }
+  #example-dialog > #example-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  #example-answer { font-weight: 700; }
   .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
   .choices label { display: flex; gap: 0.4rem; align-items: center; min-height: 48px; padding: 0 0.8rem; border-radius: 999px; border: 2px solid var(--ink-soft); }
   .choices input { width: 22px; height: 22px; }
@@ -346,6 +349,15 @@
   <div class="row-actions"><button class="primary" id="rejected-repair" type="button">Relancer la correction</button><button class="secondary" id="rejected-close" type="button">Fermer</button></div>
 </dialog>
 
+<dialog id="example-dialog" aria-labelledby="example-title">
+  <h2 id="example-title">Vérifions ensemble !</h2>
+  <div id="example-body">
+    <p id="example-question"></p>
+    <p id="example-answer"></p>
+  </div>
+  <div class="row-actions"><button class="primary" id="example-close" type="button">J'ai compris</button></div>
+</dialog>
+
 <dialog id="adult-dialog" aria-labelledby="adult-title">
   <h2 id="adult-title">Appelle un adulte</h2>
   <p>C'est le moment de montrer ton travail à un adulte, pour regarder ensemble avant de décider.</p>
@@ -526,10 +538,13 @@
     add("p", "Devine ce qui se passe, puis touche l'exemple pour vérifier :");
     for (const ex of card.examples) {
       const b = document.createElement("button");
-      b.type = "button"; b.className = "example secondary"; b.setAttribute("aria-expanded", "false");
-      b.innerHTML = "<span></span><span class='answer'></span>";
-      b.children[0].textContent = ex.question; b.children[1].textContent = ex.answer;
-      b.addEventListener("click", () => { b.classList.toggle("open"); b.setAttribute("aria-expanded", String(b.classList.contains("open"))); });
+      b.type = "button"; b.className = "example secondary";
+      b.textContent = ex.question;
+      b.addEventListener("click", () => {
+        $("example-question").textContent = ex.question;
+        $("example-answer").textContent = ex.answer;
+        $("example-dialog").showModal();
+      });
       el.appendChild(b);
     }
   }
@@ -1117,6 +1132,7 @@
       $("rejected-dialog").showModal();
     } catch (e) { showError(e.message, []); }
   });
+  $("example-close").addEventListener("click", () => $("example-dialog").close());
   $("rejected-close").addEventListener("click", () => $("rejected-dialog").close());
   $("rejected-repair").addEventListener("click", async () => {
     const project = currentProject();
