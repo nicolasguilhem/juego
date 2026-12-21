@@ -80,6 +80,8 @@ export interface TurnResult {
   /** Vrai quand toutes les cases obligatoires sont confirmées (décision déterministe). */
   complete: boolean;
   guardian?: Verdict;
+  /** Vrai quand la réponse du LLM a été remplacée par le texte de repli (Gardien). */
+  fallback?: boolean;
   alertAdult?: boolean;
 }
 
@@ -243,7 +245,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
 
   ctx.files.writeSheet(sheet);
   ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply, quickReplies });
-  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots) };
+  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }) };
 }
 
 export function addIdeaForLater(project: Project, idea: string): void {

@@ -662,7 +662,8 @@
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
       // Une question de clarification est posée dans la discussion : ce n'est pas une erreur.
-      if (!result.ok && !result.clarification) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
+      if (!result.ok && result.pending) $("chat-error").textContent = result.kidMessage;
+      else if (!result.ok && !result.clarification) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
     } catch (e) { showError("Je n'ai pas réussi cette fois. Ce n'est pas de ta faute ! Réessaie dans un instant.", [e.message]); }
     setLoader("");
     document.body.classList.remove("working");

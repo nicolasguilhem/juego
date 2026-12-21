@@ -169,6 +169,8 @@ export class Factory {
 
   /** Espace parent : relance la rédaction à partir du brouillon refusé, en ne corrigeant que ses remarques. */
   async specRepair(slug: string) {
+    const project = this.store.open(slug);
+    if (this.workshops(project).spec.hasOpenClarification()) throw new Error(CLARIFICATION_PENDING_MESSAGE);
     return this.runSpecDraft(slug, true);
   }
 
@@ -185,7 +187,7 @@ export class Factory {
         return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
       }
       if (!fromRejected && spec.readClarifications()) {
-        if (spec.hasOpenClarification()) return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const };
+        if (spec.hasOpenClarification()) return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const, pending: true as const };
         seed = spec.clarifiedSeed();
       }
       // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
