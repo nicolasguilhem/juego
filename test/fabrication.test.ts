@@ -222,6 +222,23 @@ test("un rejet statique après une relecture refusée n'efface pas les points de
   assert.match(prompts[2]!, /cas 3 absent/, "le point de relecture est conservé");
 });
 
+test("les artefacts réécrits par pub get sont restaurés avant le commit : pas de rejet pour fichier verrouillé", async () => {
+  const { fabrication, project } = await setup({
+    agent: ({ dir }) => {
+      write(dir, "lib/core/feedback.dart", "int f() => 1;\n");
+      write(dir, "test/core/feedback_test.dart", "void main() {}\n");
+      write(dir, "analysis_options.yaml", "# réécrit par pub get\n");
+      write(dir, "pubspec.lock", "# réécrit\n");
+      write(dir, "linux/flutter/generated_plugins.cmake", "# réécrit\n");
+    },
+    verify: () => verifyOutput({ test: 1 }),
+  });
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.doesNotMatch(readFileSync(join(project.sourceDir, "analysis_options.yaml"), "utf8"), /réécrit/);
+  assert.equal(existsSync(join(project.sourceDir, "linux/flutter/generated_plugins.cmake")), false);
+});
+
 test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'annonce, skip interdit à l'étape 2a", async () => {
   const { buildAgentsMd, initialPlan } = await import("../src/pipeline/plan.ts");
   const md = buildAgentsMd({ gameName: "Jeu", dartPackage: "jeu", lockedPaths: [] });
