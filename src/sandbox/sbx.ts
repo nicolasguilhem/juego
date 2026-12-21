@@ -1,4 +1,7 @@
-import { type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { CommandError, type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
 
 export interface SbxOptions {
   command: string;
@@ -6,6 +9,8 @@ export interface SbxOptions {
   flutterKit: string;
   agentWorkload: string;
   verifyWorkload: string;
+  /** Journal du démon sbx, lu pour expliquer un échec de création (par défaut : emplacement Linux standard). */
+  daemonLogPath?: string;
 }
 
 export interface PolicyLog {
@@ -97,10 +102,51 @@ export class Sbx {
   }
 
   private async create(name: string, workload: string, repoDir: string, extraFlags: string[]): Promise<void> {
-    await this.checked(
-      ["create", "--name", name, "--clone", "--skills=off", "--no-progress", ...extraFlags, "--kit", this.options.flutterKit, workload, repoDir],
-      { timeoutMs: 15 * 60_000 },
-    );
+    try {
+      await this.checked(
+        ["create", "--name", name, "--clone", "--skills=off", "--no-progress", ...extraFlags, "--kit", this.options.flutterKit, workload, repoDir],
+        { timeoutMs: 15 * 60_000 },
+      );
+    } catch (error) {
+      // sbx n'affiche que « failed to run sandbox container » ; la cause réelle est dans le journal du démon.
+      const cause = error instanceof CommandError ? this.daemonFailure(name) : undefined;
+      if (cause && error instanceof Error) error.message += `\nCause relevée dans le journal du démon sbx : ${cause}`;
+      throw error;
+    }
+  }
+
+  /** Dernière erreur « create sandbox failed » du démon pour cette sandbox, si le journal est lisible. */
+  private daemonFailure(name: string): string | undefined {
+    try {
+      const path = this.options.daemonLogPath ?? join(homedir(), ".local", "state", "sandboxes", "sandboxes", "sandboxd", "daemon.log");
+      if (!existsSync(path)) return undefined;
+      // Seule la fin du journal compte : on ne lit que les derniers 512 Kio.
+      const size = statSync(path).size;
+      const length = Math.min(size, 512 * 1024);
+      const fd = openSync(path, "r");
+      let text: string;
+      try {
+        const buffer = Buffer.alloc(length);
+        readSync(fd, buffer, 0, length, size - length);
+        text = buffer.toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+      const lines = text.split("\n");
+      for (let i = lines.length - 1; i >= 0 && i > lines.length - 2000; i--) {
+        const line = lines[i] ?? "";
+        if (!line.includes("create sandbox failed") || !line.includes(`"runtime":"${name}"`)) continue;
+        try {
+          const message = (JSON.parse(line) as { error?: string }).error ?? "";
+          return message.replace(/[^\P{C}\n]+/gu, " ").slice(0, 1500);
+        } catch {
+          // Ligne tronquée ou mal formée : on continue vers une ligne plus ancienne.
+        }
+      }
+    } catch {
+      // Le journal du démon est un bonus de diagnostic.
+    }
+    return undefined;
   }
 
   /** Exécute une commande dans la sandbox (`sbx exec <nom> -- …`). */

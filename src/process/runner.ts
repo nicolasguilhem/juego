@@ -100,8 +100,14 @@ export class CommandError extends Error {
     readonly command: string,
     readonly result: RunResult,
   ) {
-    super(`${command} a échoué (code ${result.exitCode}) : ${result.stderr.trim().slice(0, 500)}`);
+    super(`${command} a échoué (code ${result.exitCode}) : ${keepHeadAndTail(result.stderr.trim(), 500, 3500)}`);
   }
+}
+
+/** Garde le début et surtout la fin : la vraie cause d'un échec est presque toujours à la fin. */
+export function keepHeadAndTail(text: string, head: number, tail: number): string {
+  if (text.length <= head + tail) return text;
+  return `${text.slice(0, head)} […] ${text.slice(-tail)}`;
 }
 
 /** Exécute et lève une erreur si le code de sortie n'est pas nul. */

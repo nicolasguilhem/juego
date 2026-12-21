@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { OpencodeAgent, sandboxKeyEnv } from "./agent/opencode.ts";
 import { type FactoryConfig, providerById } from "./config.ts";
@@ -10,10 +10,12 @@ import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts
 import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
 import { LlmTestReviewer } from "./pipeline/testReviewer.ts";
 import { SandboxVerifier } from "./pipeline/verifier.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { RecordingRunner } from "./process/recordingRunner.ts";
 import type { CommandRunner } from "./process/runner.ts";
 import { ProgressBus } from "./progress/events.ts";
 import { Sbx } from "./sandbox/sbx.ts";
-import { type Project, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
+import { type Project, type ProjectMeta, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
 import { DESIGN_FINISH_LABEL, SPEC_FINISH_LABEL, type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
 import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop, displayDesignValue } from "./workshops/designWorkshop.ts";
@@ -61,16 +63,23 @@ export class Factory {
   readonly bus: ProgressBus;
   readonly sbx: Sbx;
   private readonly env: Record<string, string | undefined>;
+  private readonly runner: CommandRunner;
+  private readonly recorder: RecordingRunner;
+  /** Projet en cours de fabrication dans le contexte asynchrone courant (plusieurs fabrications peuvent coexister). */
+  private readonly fabricating = new AsyncLocalStorage<Project>();
 
   constructor(
     readonly config: FactoryConfig,
-    private readonly runner: CommandRunner,
+    runner: CommandRunner,
     private readonly options: FactoryOptions = {},
   ) {
-    this.store = new ProjectStore(config.projectsDir, runner);
+    this.recorder = new RecordingRunner(runner);
+    this.runner = this.recorder;
+    this.store = new ProjectStore(config.projectsDir, this.recorder);
     this.bus = options.bus ?? new ProgressBus();
+    this.bus.onProgress((event) => this.fabricating.getStore()?.journal({ kind: "progress", event }));
     this.env = options.env ?? process.env;
-    this.sbx = new Sbx(runner, {
+    this.sbx = new Sbx(this.recorder, {
       command: config.sandbox.sbxCommand,
       flutterKit: resolveKit(config.sandbox.flutterKit),
       agentWorkload: config.sandbox.agentWorkload,
@@ -345,6 +354,28 @@ export class Factory {
     if (meta.state.phase !== "implementing") {
       throw new Error(`Le projet est en phase « ${meta.state.phase} » : la fabrication n'est possible qu'en phase « implementing ».`);
     }
+    // Tout ce qui se passe pendant la fabrication est consigné dans le journal du projet :
+    // messages de progression (avec détails techniques) et processus lancés.
+    // Chaque fabrication a son propre contexte asynchrone : ses processus et ses messages vont à son seul journal.
+    return this.fabricating.run(project, () =>
+      this.recorder.withSink(
+        (record) => project.journal({ ...record }),
+        async () => {
+          project.journal({ kind: "fabricationStarted", iteration: meta.state.iteration, changes });
+          try {
+            const result = await this.runFabrication(project, meta, changes);
+            project.journal({ kind: "fabricationFinished", status: result.status });
+            return result;
+          } catch (error) {
+            project.journal({ kind: "fabricationError", message: (error as Error).message });
+            throw error;
+          }
+        },
+      ),
+    );
+  }
+
+  private async runFabrication(project: Project, meta: ProjectMeta, changes: string[]): Promise<FabricateResult> {
     const llm = this.llmFor(project);
     const guardian = new Guardian({ llm });
     const initializer = new ProjectInitializer(this.runner, this.config.flutter.command);
@@ -476,6 +507,21 @@ export class Factory {
         message: this.env[provider.apiKeyEnv] ? `clé présente (${provider.apiKeyEnv})` : `variable ${provider.apiKeyEnv} absente`,
       });
     }
+    // En mode clone, sbx recrée dans la VM le chemin de l'hôte : sous /root, l'utilisateur de la VM ne peut pas l'écrire.
+    let projectsReal = this.config.projectsDir;
+    try {
+      projectsReal = realpathSync(this.config.projectsDir);
+    } catch {
+      // Dossier pas encore créé : on garde le chemin configuré.
+    }
+    const underRoot = [this.config.projectsDir, projectsReal].some((p) => p === "/root" || p.startsWith("/root/"));
+    checks.push({
+      id: "projets-hors-root",
+      ok: !underRoot,
+      message: underRoot
+        ? `les projets sont dans ${this.config.projectsDir} : sbx ne peut pas y cloner le jeu (permission refusée dans la sandbox). Choisis un dossier hors de /root (projectsDir) et lance juego avec un utilisateur non root`
+        : `dossier des projets : ${this.config.projectsDir}`,
+    });
     const kit = resolveKit(this.config.sandbox.flutterKit);
     const kitIsLocal = kit.startsWith("/") || kit.startsWith(".");
     checks.push({ id: "kit", ok: !kitIsLocal || existsSync(kit), message: `kit Flutter : ${kit}` });

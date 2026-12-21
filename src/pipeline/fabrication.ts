@@ -6,6 +6,7 @@ import { listFiles, runStaticChecks } from "../checks/staticChecks.ts";
 import type { FactoryConfig, Tier } from "../config.ts";
 import type { Guardian } from "../guardrails/guardian.ts";
 import { CHECK_MESSAGES, type ProgressBus, kidMessageForAgentEvent } from "../progress/events.ts";
+import { CommandError } from "../process/runner.ts";
 import type { Sbx } from "../sandbox/sbx.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
@@ -22,6 +23,8 @@ export interface FabricationDeps {
   testReviewer?: TestReviewer;
   /** Générateur de suffixes uniques (injecté pour des tests déterministes). */
   uniqueId?: () => string;
+  /** Attente entre deux nouvelles tentatives après une erreur d'infrastructure (injectée pour les tests). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export type StepOutcome =
@@ -29,6 +32,8 @@ export type StepOutcome =
   | { ok: false; attempts: number; report: string };
 
 export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; report: string };
+
+type AttemptResult = { ok: true; commit: string } | { ok: false; feedback: string };
 
 const QUARANTINE = "quarantaine";
 
@@ -78,10 +83,37 @@ export class Fabrication {
     const max = this.deps.config.pipeline.maxAttemptsPerStep;
     let feedback = "";
     const reports: string[] = [];
+    let infraRetries = 0;
     for (let attempt = 1; attempt <= max; attempt++) {
       this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: max });
       const tier = this.tierFor(step, attempt);
-      const result = await this.attempt(step, attempt, tier, feedback);
+      let result: AttemptResult;
+      try {
+        result = await this.attempt(step, attempt, tier, feedback);
+      } catch (error) {
+        // Une panne d'infrastructure n'est pas la faute du code produit : elle ne consomme pas
+        // de tentative et est rejouée de façon bornée, avec un délai croissant.
+        if (!(error instanceof CommandError)) throw error;
+        const limit = this.deps.config.pipeline.maxInfraRetries;
+        const detail = error.message;
+        const final = infraRetries >= limit;
+        this.project.journal({ kind: "infraError", step: step.id, attempt, retry: final ? undefined : infraRetries + 1, maxRetries: limit, final, message: detail });
+        if (final) {
+          reports.push(`Erreur d'infrastructure, abandon après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`);
+          return { ok: false, attempts: attempt, report: reports.join("\n\n") };
+        }
+        const delay = this.deps.config.pipeline.infraRetryDelayMs * 2 ** infraRetries;
+        infraRetries++;
+        this.deps.bus.emitProgress({
+          type: "agentActivity",
+          stepId: step.id,
+          kidMessage: "Petit souci technique, je réessaie dans un instant",
+          technical: `Nouvelle tentative automatique ${infraRetries}/${limit} dans ${Math.round(delay / 1000)} s.\n${detail}`,
+        });
+        await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(delay);
+        attempt--;
+        continue;
+      }
       if (result.ok) {
         this.deps.bus.emitProgress({ type: "stepCompleted", stepId: step.id });
         return { ok: true, commit: result.commit, attempts: attempt };
@@ -111,7 +143,7 @@ export class Fabrication {
     attempt: number,
     tier: Tier,
     feedback: string,
-  ): Promise<{ ok: true; commit: string } | { ok: false; feedback: string }> {
+  ): Promise<AttemptResult> {
     const { sbx, agent, bus } = this.deps;
     const git = this.project.sourceGit;
     const meta = this.project.readMeta();
@@ -229,9 +261,14 @@ export class Fabrication {
 
       // 7. Fusion en avance rapide, verrouillage, commit de la progression.
       await git.fastForward("main", candidate);
-      this.lockAfterStep(step, worktree);
-      this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
-      await git.tag(`etape-${step.id}`);
+      try {
+        this.lockAfterStep(step, worktree);
+        this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
+        await git.tag(`etape-${step.id}`);
+      } catch (error) {
+        // L'étape est déjà fusionnée : la rejouer refairait le travail sur un main modifié. Pas de nouvelle tentative.
+        throw new PostMergeError(step.id, error);
+      }
       this.project.journal({ kind: "stepMerged", step: step.id, attempt, commit: candidate });
       bus.emitProgress({ type: "checkResult", stepId: step.id, ok: true, kidMessage: CHECK_MESSAGES.passed, details: [] });
       return { ok: true, commit: candidate };
@@ -277,6 +314,13 @@ export class Fabrication {
   private async journalBlockedNetwork(stepId: string): Promise<void> {
     const log = await this.deps.sbx.policyLog().catch(() => ({ allowed: [], blocked: [] }));
     if (log.blocked.length > 0) this.project.journal({ kind: "networkBlocked", step: stepId, blocked: log.blocked.slice(0, 50) });
+  }
+}
+
+/** Échec après la fusion d'une étape : jamais rejoué automatiquement. */
+export class PostMergeError extends Error {
+  constructor(stepId: string, cause: unknown) {
+    super(`L'étape « ${stepId} » est fusionnée mais sa finalisation a échoué : ${(cause as Error).message}`);
   }
 }
 

@@ -134,6 +134,14 @@ test("espace parent : première configuration, verrou, validations, reprise et s
   const asParent = (await (await get(`/api/projets/${slug}/avancement`, session)).json()) as { report?: string };
   assert.equal(asParent.report, "RAPPORT SECRET");
 
+  // Fil de fabrication relu dans le journal : conservé, avec le détail technique réservé au parent.
+  blocked.store.open(slug).journal({ kind: "progress", event: { type: "agentActivity", stepId: "s", kidMessage: "J'écris du code", technical: "write lib/x.dart" } });
+  const feedKid = (await (await get(`/api/projets/${slug}/avancement`)).json()) as { feed: Array<{ event: Record<string, unknown> }> };
+  assert.equal(feedKid.feed.at(-1)?.event.kidMessage, "J'écris du code");
+  assert.equal(feedKid.feed.at(-1)?.event.technical, undefined);
+  const feedParent = (await (await get(`/api/projets/${slug}/avancement`, session)).json()) as { feed: Array<{ event: Record<string, unknown> }> };
+  assert.equal(feedParent.feed.at(-1)?.event.technical, "write lib/x.dart");
+
   // Brouillon refusé : réservé au parent, vide tant qu'aucun brouillon n'est gardé.
   assert.equal((await post(`/api/parent/projets/${slug}/brouillon`, {})).status, 401);
   assert.equal((await post(`/api/parent/projets/${slug}/brouillon/corriger`, {})).status, 401);

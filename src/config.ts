@@ -69,6 +69,10 @@ export const configSchema = z.object({
       maxAttemptsPerStep: z.number().int().min(1).max(10).default(3),
       /** Nombre d'échecs au niveau standard avant de passer au frontier pour une correction. */
       escalateAfter: z.number().int().min(1).default(1),
+      /** Nouvelles tentatives automatiques après une erreur d'infrastructure (sbx, git…), distinctes des refus des contrôles. */
+      maxInfraRetries: z.number().int().min(0).max(10).default(3),
+      /** Délai avant la première nouvelle tentative ; doublé à chaque fois. */
+      infraRetryDelayMs: z.number().int().min(0).default(5000),
     })
     .default({}),
 });
