@@ -92,7 +92,10 @@
   .toggle input { width: 24px; height: 24px; }
   .empty { color: var(--ink-soft); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .loader { display: none; align-items: center; gap: 1rem; margin-top: 1rem; padding: 1rem 1.25rem; border-radius: var(--radius-small); border: 3px solid var(--sun-deep); background: var(--paper); font-weight: 700; }
+  .chat-controls { position: relative; }
+  .hint { margin: 0.5rem 0 0; color: var(--ink-soft); font-size: 0.95rem; }
+  .hint[hidden] { display: none; }
+  .loader { display: none; position: absolute; inset: 0; z-index: 5; align-items: center; gap: 1rem; padding: 0.5rem 1.25rem; border-radius: var(--radius-small); border: 3px solid var(--sun-deep); background: var(--paper); font-weight: 700; }
   .loader.visible { display: flex; }
   .loader .spinner { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 6px solid var(--ink-soft); border-top-color: var(--sun-deep); animation: spin 0.9s linear infinite; }
   #error-dialog details { margin-top: 1rem; } #error-dialog pre { white-space: pre-wrap; font-size: 0.85rem; }
@@ -223,12 +226,15 @@
     <div class="panel" id="panel-chat">
       <ol class="chat" id="chat" aria-live="polite" aria-label="Discussion avec juego"></ol>
       <div class="quick" id="quick"></div>
-      <div class="composer">
-        <input type="text" id="message" maxlength="1500" aria-label="Mon message">
-        <button class="primary" id="send" type="button">Envoyer</button>
+      <div class="chat-controls" id="chat-controls">
+        <div class="composer">
+          <input type="text" id="message" maxlength="1500" aria-label="Mon message">
+          <button class="primary" id="send" type="button">Envoyer</button>
+        </div>
+        <div class="row-actions"><button class="secondary" id="draft" type="button" disabled>Sauvegarder la fiche du jeu</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
+        <p class="hint" id="draft-hint">Il reste des cases à remplir avant de pouvoir sauvegarder.</p>
+        <div class="loader" id="loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loader-text">Je travaille sur ton jeu…</span></div>
       </div>
-      <div class="row-actions"><button class="secondary" id="draft" type="button">J'ai fini, montre-moi !</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
-      <div class="loader" id="loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loader-text">Je travaille sur ton jeu…</span></div>
       <p class="error" id="chat-error" role="alert"></p>
     </div>
 
@@ -450,7 +456,19 @@
 
   function setAwaiting(on) {
     awaitingReply = on;
-    for (const el of [$("message"), $("send"), $("draft"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
+    for (const el of [$("message"), $("send"), $("rejected-open"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
+    updateDraftButton();
+  }
+
+  /** Le bouton de sauvegarde n'est actif que si le serveur annonce la fiche complète et qu'aucune action n'est en cours. */
+  function updateDraftButton() {
+    const phase = snapshot && snapshot.meta ? snapshot.meta.state.phase : null;
+    const design = phase === "designInterview";
+    const complete = Boolean(snapshot && (design ? snapshot.designComplete : snapshot.specComplete));
+    const labels = snapshot && snapshot.finishLabels;
+    if (labels) $("draft").textContent = design ? labels.design : labels.spec;
+    $("draft").disabled = awaitingReply || !complete;
+    $("draft-hint").hidden = complete || awaitingReply;
   }
 
   function renderQuick(replies) {
@@ -579,6 +597,7 @@
     else show("panel-feed");
     snapshot.sheet = sheetFor(phase);
     renderSheet(phase);
+    updateDraftButton();
   }
 
   function sheetFor(phase) {
@@ -632,8 +651,8 @@
     } catch (e) { showError("Je n'ai pas réussi cette fois. Ce n'est pas de ta faute ! Réessaie dans un instant.", [e.message]); }
     setLoader("");
     document.body.classList.remove("working");
+    try { await refresh(); } catch (e) { /* l'affichage se rafraîchira au prochain tour */ }
     setAwaiting(false);
-    refresh();
   }
 
   function askAdultThen(callback) {

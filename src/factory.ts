@@ -15,7 +15,7 @@ import { ProgressBus } from "./progress/events.ts";
 import { Sbx } from "./sandbox/sbx.ts";
 import { type Project, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
-import { type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
+import { DESIGN_FINISH_LABEL, SPEC_FINISH_LABEL, type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
 import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop } from "./workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "./workshops/feedbackWorkshop.ts";
 import { SPEC_REJECTION_REASONS, SPEC_SLOTS, SpecWorkshop } from "./workshops/specWorkshop.ts";
@@ -277,12 +277,17 @@ export class Factory {
     const project = this.store.open(slug);
     const meta = project.readMeta();
     const w = this.workshopFilesOnly(project);
+    const specSheet = w.spec.files.readSheet(SPEC_SLOTS);
+    const designSheet = w.design.files.readSheet(DESIGN_SLOTS);
     return {
       meta,
       specChat: w.spec.files.readHistory(meta.state.iteration),
       designChat: w.design.files.readHistory(meta.state.iteration),
-      specSheet: w.spec.files.readSheet(SPEC_SLOTS),
-      designSheet: w.design.files.readSheet(DESIGN_SLOTS),
+      specSheet,
+      designSheet,
+      specComplete: isComplete(specSheet, SPEC_SLOTS),
+      designComplete: isComplete(designSheet, DESIGN_SLOTS),
+      finishLabels: { spec: SPEC_FINISH_LABEL, design: DESIGN_FINISH_LABEL },
       card: w.spec.readCard(),
       proposals: w.feedback.readProposals(),
       ideasForLater: readFileSync(project.ideasForLaterPath, "utf8"),

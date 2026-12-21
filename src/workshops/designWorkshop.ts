@@ -5,7 +5,7 @@ import type { Guardian } from "../guardrails/guardian.ts";
 import type { LlmClient } from "../llm/client.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
 import { type DesignTokens, OKABE_ITO, generateThemeDart, parseDesignTokens } from "../template/designTokens.ts";
-import { type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
+import { DESIGN_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
 
 /**
  * Couleurs d'interface proposées à l'enfant : une sélection fermée, dont le
@@ -102,6 +102,7 @@ export class DesignWorkshop {
         guardian: this.deps.guardian,
         files: this.files,
         slots: DESIGN_SLOTS,
+        finishLabel: DESIGN_FINISH_LABEL,
         role: "designer",
         systemPrompt: designInterviewPrompt(state.revision ? state.lastReason : undefined),
         iteration: state.iteration,

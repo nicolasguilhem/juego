@@ -6,7 +6,7 @@ L'Interviewer remplit avec l'enfant une fiche de dix cases dérivées de la sect
 
 Quand une idée sort du périmètre (temps réel, 3D, en ligne, images, sons, indices, argent), l'Interviewer n'oppose pas un simple refus : il propose une alternative proche issue d'un catalogue écrit à la main (course au dé au lieu d'une course en temps réel, deux joueurs sur le même appareil au lieu du jeu en ligne…). Les demandes différées sont rangées dans la boîte à idées pour plus tard.
 
-Quand toutes les cases obligatoires sont confirmées, « J'ai fini, montre-moi ! » lance la rédaction. Ce passage est décidé par le code, pas par le LLM.
+Quand toutes les cases obligatoires sont confirmées, « Sauvegarder la fiche du jeu » (idée) ou « Sauvegarder le style » (style), grisé tant que la fiche est incomplète, lance la rédaction. Ce passage est décidé par le code, pas par le LLM.
 
 ## Rédaction contrôlée de la spécification
 

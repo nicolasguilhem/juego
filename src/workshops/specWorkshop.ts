@@ -5,7 +5,7 @@ import type { Guardian } from "../guardrails/guardian.ts";
 import type { LlmClient } from "../llm/client.ts";
 import type { Project } from "../storage/projectStore.ts";
 import { sha256 } from "../storage/projectStore.ts";
-import { type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
+import { SPEC_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, sheetToText } from "./common.ts";
 import { lintSpecification } from "./specLinter.ts";
 
 /** Refus du linter pouvant être réparés sans consommer le budget de tentatives de fond. */
@@ -123,6 +123,7 @@ export class SpecWorkshop {
         guardian: this.deps.guardian,
         files: this.files,
         slots: SPEC_SLOTS,
+        finishLabel: SPEC_FINISH_LABEL,
         role: "interviewer",
         systemPrompt: specInterviewPrompt(state.revision ? state.lastReason : undefined),
         iteration: state.iteration,
