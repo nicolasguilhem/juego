@@ -166,7 +166,8 @@ export class SpecWorkshop {
           role: "system",
           content: `Tu es le Rédacteur de spécifications de juego, une application. Tu écris la spécification fonctionnelle d'un jeu en français,
 au format Markdown, en suivant EXACTEMENT la structure de l'exemple fourni (mêmes sections de niveau 2) et la section 15 de l'architecture.
-La spécification ne répète pas l'architecture : elle s'y réfère. Identifiants de code en anglais.
+La spécification ne répète pas l'architecture : elle s'y réfère.
+ELLE EST PUREMENT FONCTIONNELLE : aucun bloc de code, aucun nom de type, de classe, de fonction, de fichier ou de dossier, aucune signature, aucun chemin de dossier. Le code n'est écrit que plus tard, à la fabrication. Décris en français les règles, les données du jeu (ce qu'elles contiennent, leurs bornes), les états et leurs transitions (tableau Depuis | Événement | Vers avec un événement quit), les écrans et les cas de test. Le « modèle de domaine » est une description en langage naturel, pas du code. Pas de section de plan d'implémentation.
 Obligatoire : tableau de cas de test calculés à la main, tableau de transitions avec quit, au moins deux niveaux (Facile, Normal),
 couleurs uniquement de la palette Okabe-Ito, section « Décisions ouvertes » contenant seulement « - Aucune ».
 Les sections hors « Hors périmètre » ne mentionnent jamais les sons, la musique, les indices, les images ni le réseau :
@@ -192,7 +193,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       if (issues.length === 0) {
         rank = 2;
         const conformity = await llm.chatJson("conformity", [
-          { role: "system", content: "Tu es le Contrôleur de conformité. Vérifie que la spécification respecte l'architecture (périmètre, couches, accessibilité, informations cachées, hors ligne) et qu'elle est complète et sans ambiguïté. Réponds en JSON : {\"compliant\": true|false, \"issues\": [\"…\"]}" },
+          { role: "system", content: "Tu es le Contrôleur de conformité. La spécification est FONCTIONNELLE : elle ne contient pas de code et n'a pas à en contenir. Vérifie seulement que les règles du jeu sont complètes, non contradictoires et sans ambiguïté pour un joueur (cas limites, tours sans coup possible, fin de partie), que le périmètre est respecté (2D, tour par tour, hors ligne, 1 à 2 joueurs sur un appareil), que les informations cachées sont protégées en mode deux joueurs, et que l'accessibilité est prévue. Ne juge JAMAIS la compilation, les types, le nommage, l'immutabilité, les couches ou la structure du code : ce sont des sujets de fabrication, pas de spécification. Ne signale que les problèmes qui changeraient le comportement du jeu. Réponds en JSON : {\"compliant\": true|false, \"issues\": [\"…\"]}" },
           { role: "user", content: `<architecture>\n${architecture}\n</architecture>\n\n<specification>\n${markdown}\n</specification>` },
         ], conformitySchema);
         if (!conformity.compliant) issues = conformity.issues.map((i) => `[conformité] ${i}`);

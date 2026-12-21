@@ -97,6 +97,13 @@ export function lintSpecification(markdown: string): SpecIssue[] {
     }
   }
 
+  // La spécification est fonctionnelle : le code n'apparaît qu'à la fabrication (phase 5).
+  if (/^\s*(```|~~~)/m.test(markdown))
+    issues.push({ code: "codeInSpec", detail: "Bloc de code interdit : la spécification est purement fonctionnelle. Remplace-le par des phrases, des listes ou des tableaux en français." });
+  const technical = /\blib\/[\w/.-]*|\b[\w-]+\.dart\b|\b(?:sealed class|enum|extends|final|const|void|Notifier|Widget|Provider|Riverpod)\b\s*[\w(<{]|\b\w+\([^)\n]*\)\s*(?:→|->|:|;)/.exec(markdown.replace(/^\s*\|.*$/gm, ""));
+  if (technical)
+    issues.push({ code: "technicalDetail", detail: `« ${technical[0].trim()} » : détail technique (chemin, type, fonction ou signature). La spécification décrit seulement les règles, les données et les écrans, sans nom de code.` });
+
   const allowedHex = new Set(OKABE_ITO.map((c) => c.hex.toUpperCase()));
   for (const hex of markdown.match(/#[0-9A-Fa-f]{6}\b/g) ?? []) {
     if (!allowedHex.has(hex.toUpperCase())) issues.push({ code: "colorOutsidePalette", detail: `Couleur ${hex} hors de la palette accessible Okabe-Ito.` });

@@ -25,7 +25,7 @@ async function newProject(withSpec = false) {
 
 test("linter : la spec Mastermind n'échoue que sur ses décisions ouvertes", () => {
   assert.deepEqual(lintSpecification(MASTERMIND).map((i) => i.code), ["openDecisions"]);
-  const resolved = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const resolved = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   assert.deepEqual(lintSpecification(resolved), []);
 });
 
@@ -34,7 +34,7 @@ test("linter : sections, quit, sons, couleurs hors palette", () => {
   assert.ok(codes.includes("missingSection:stateMachine"));
   assert.ok(codes.includes("forbiddenTerm"));
   assert.ok(codes.includes("colorOutsidePalette"));
-  const noQuit = MASTERMIND.replace(/\| tout état \| `quit\(\)` \| retour au menu \|/, "").replace(/quit/g, "sortir");
+  const noQuit = MASTERMIND.replace(/\| tout état \| quit \| retour au menu \|/, "").replace(/quit/g, "sortir");
   assert.ok(lintSpecification(noQuit).some((i) => i.code === "quitTransition"));
 });
 
@@ -64,7 +64,7 @@ test("entretien : message bloqué par le Gardien sans appel LLM, puis tour norma
 
 test("rédaction : le linter refuse une version, la suivante passe oracle, conformité et Gardien", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   const llm = fakeLlm([
     { markdown: MASTERMIND },
     { markdown: good },
@@ -86,7 +86,7 @@ test("rédaction : le linter refuse une version, la suivante passe oracle, confo
 
 test("rédaction : un exemple mal calculé est renvoyé au Rédacteur", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   const llm = fakeLlm([{ markdown: good }, { examples: [{ id: "8", expectedInSpec: "2/1", recomputed: "1/2", matches: false }] }]);
   const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
   const result = await workshop.draft(1);
@@ -96,8 +96,8 @@ test("rédaction : un exemple mal calculé est renvoyé au Rédacteur", async ()
 
 test("rédaction : une retouche reçoit la version précédente, les refus du linter ne consomment pas le budget", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
-  const lintBad = `${good}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const lintBad = `${good}\n## 11. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
   const calls: Array<{ model: string; messages: unknown[] }> = [];
   const llm = fakeLlm([
     { markdown: lintBad },
@@ -125,7 +125,7 @@ test("rédaction : une retouche reçoit la version précédente, les refus du li
 
 test("rédaction : le brouillon refusé est relisible, et la relance repart de lui puis le supprime", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   const calls: Array<{ model: string; messages: unknown[] }> = [];
   const llm = fakeLlm([
     { markdown: good },
@@ -150,8 +150,8 @@ test("rédaction : le brouillon refusé est relisible, et la relance repart de l
 
 test("rédaction : une correction moins avancée n'écrase pas le brouillon gardé, une remarque vide donne une consigne générique", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
-  const lintBad = `${good}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const lintBad = `${good}\n## 11. Notes\n\nOn peut jouer en ligne avec un ami.\n`;
   const calls: Array<{ model: string; messages: unknown[] }> = [];
   const llm = fakeLlm([
     { markdown: good },
@@ -170,7 +170,7 @@ test("rédaction : une correction moins avancée n'écrase pas le brouillon gard
 
 test("rédaction : Gardien indisponible, la spécification contrôlée est gardée pour une relance", async () => {
   const project = await newProject();
-  const good = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   const llm = fakeLlm([
     { markdown: good },
     { examples: [{ id: "1", expectedInSpec: "a", recomputed: "a", matches: true }] },
@@ -276,10 +276,10 @@ test("entretien : une case renvoyée « proposée » à chaque tour déclenche q
 });
 
 test("linter : une exclusion écrite (« pas de sons », « rien en ligne ») et le possessif « son tour » ne sont pas des faits interdits", () => {
-  const base = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
-  const ok = `${base}\n## 12. Notes\n\nChaque joueur joue son tour. Pas de sons ni d'indices. Rien en ligne. La partie est hors ligne, sans serveur. Le cheval avance en ligne droite jusqu'à la ligne d'arrivée.\n`;
+  const base = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const ok = `${base}\n## 11. Notes\n\nChaque joueur joue son tour. Pas de sons ni d'indices. Rien en ligne. La partie est hors ligne, sans serveur. Le cheval avance en ligne droite jusqu'à la ligne d'arrivée.\n`;
   assert.deepEqual(lintSpecification(ok), []);
-  const bad = lintSpecification(`${base}\n## 12. Notes\n\nOn peut jouer en ligne avec un ami. Le son retentit à la victoire.\n`);
+  const bad = lintSpecification(`${base}\n## 11. Notes\n\nOn peut jouer en ligne avec un ami. Le son retentit à la victoire.\n`);
   const details = bad.filter((i) => i.code === "forbiddenTerm").map((i) => i.detail);
   assert.equal(details.length, 2);
   assert.match(details[0]!, /Phrase concernée/);
@@ -318,8 +318,17 @@ test("entretien : le Gardien ne bloque pas un message jugé seulement « hors p�
 });
 
 test("linter : « indices » au sens de positions de tableau est accepté, l'aide au joueur reste refusée", () => {
-  const base = MASTERMIND.replace(/## 11\. Décisions ouvertes[\s\S]*$/, "## 11. Décisions ouvertes\n\n- Aucune\n");
-  assert.deepEqual(lintSpecification(`${base}\n## 12. Notes\n\nLes positions du chemin utilisent les indices \`0\` à \`23\`. Les indices de tableau commencent à zéro.\n`), []);
-  const bad = lintSpecification(`${base}\n## 12. Notes\n\nLe jeu donne des indices au joueur.\n`);
+  const base = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  assert.deepEqual(lintSpecification(`${base}\n## 11. Notes\n\nLes positions du chemin utilisent les indices \`0\` à \`23\`. Les indices de tableau commencent à zéro.\n`), []);
+  const bad = lintSpecification(`${base}\n## 11. Notes\n\nLe jeu donne des indices au joueur.\n`);
   assert.equal(bad.filter((i) => i.code === "forbiddenTerm").length, 1);
+});
+
+test("linter : la spécification doit être purement fonctionnelle (blocs de code et détails techniques refusés)", () => {
+  const base = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  assert.deepEqual(lintSpecification(base), []);
+  const withCode = lintSpecification(`${base}\n## 11. Notes\n\n\`\`\`dart\nclass Code {}\n\`\`\`\n`).map((i) => i.code);
+  assert.ok(withCode.includes("codeInSpec"));
+  const withPath = lintSpecification(base.replace("## 9. Hors", "Les fichiers sont dans lib/core/code.dart.\n\n## 9. Hors")).map((i) => i.code);
+  assert.ok(withPath.includes("technicalDetail"));
 });
