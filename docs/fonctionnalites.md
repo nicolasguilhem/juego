@@ -12,7 +12,7 @@ Quand toutes les cases obligatoires sont confirmées, « Sauvegarder la fiche du
 
 Le Rédacteur écrit la spécification au format de l'exemple Mastermind. Elle doit franchir quatre contrôles, et chaque refus est renvoyé au Rédacteur (trois tentatives) :
 
-1. Le linter déterministe : sections obligatoires, tableau de transitions avec `quit`, tableau de cas de test, au moins deux niveaux, aucune décision ouverte, aucun terme interdit (en ligne, images, sons, indices, achats, temps réel), couleurs de la seule palette Okabe-Ito.
+1. Le linter déterministe : sections obligatoires, absence de code et de détail technique (blocs de code, chemins, types, signatures), tableau de transitions avec `quit`, tableau de cas de test, au moins deux niveaux, aucune décision ouverte, aucun terme interdit (en ligne, images, sons, indices, achats, temps réel), couleurs de la seule palette Okabe-Ito.
 2. Le recalcul indépendant de chaque exemple par un autre rôle (et un autre modèle).
 3. Le Contrôleur de conformité face à l'architecture.
 4. Le Gardien.

@@ -97,6 +97,26 @@ export function lintSpecification(markdown: string): SpecIssue[] {
     }
   }
 
+  // La spécification est fonctionnelle : le code n'apparaît qu'à la fabrication (phase 5).
+  if (/^\s*(```|~~~)/m.test(markdown))
+    issues.push({ code: "codeInSpec", detail: "Bloc de code interdit : la spécification est purement fonctionnelle. Remplace-le par des phrases, des listes ou des tableaux en français." });
+  const technicalPattern = new RegExp(
+    [
+      String.raw`\blib\/[\w/.-]+`,
+      String.raw`\b[\w-]+\.dart\b`,
+      String.raw`\b(?:sealed class|enum|extends|void|Notifier|Provider|Riverpod)\b\s*[\w(<{]`,
+      String.raw`\bfinal\s+[A-Z]\w*(?:<[^>\n]*>)?\s+\w+\s*[=;]`,
+      String.raw`\bconst\s+[A-Z]\w*\(`,
+      String.raw`\b[wW]idgets?\b`,
+      String.raw`\b[a-z]+[A-Z]\w*\([^)\n]*\)\s*(?:→|->|:|;)`,
+      String.raw`\b[a-z]+[A-Z]\w*\b`,
+    ].join("|"),
+    "g",
+  );
+  const technicalMatches = [...new Set([...markdown.replace(/^\s*\|[-:| ]+\|\s*$/gm, "").matchAll(technicalPattern)].map((m) => m[0].trim()))];
+  if (technicalMatches.length > 0)
+    issues.push({ code: "technicalDetail", detail: `${technicalMatches.slice(0, 8).map((t) => `« ${t} »`).join(", ")} : détail(s) technique(s) (chemin, type, fonction, signature ou nom de code). La spécification décrit seulement les règles, les données et les écrans, sans nom de code ; remplace-les tous.` });
+
   const allowedHex = new Set(OKABE_ITO.map((c) => c.hex.toUpperCase()));
   for (const hex of markdown.match(/#[0-9A-Fa-f]{6}\b/g) ?? []) {
     if (!allowedHex.has(hex.toUpperCase())) issues.push({ code: "colorOutsidePalette", detail: `Couleur ${hex} hors de la palette accessible Okabe-Ito.` });

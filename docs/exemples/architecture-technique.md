@@ -2,7 +2,7 @@
 
 Ce document décrit uniquement l'architecture technique. Il est **indépendant de tout jeu** et sert de socle pour implémenter n'importe quel jeu du même type : 2D, hors ligne, tour par tour ou à événements simples, joueurs de 7 à 77 ans, sans sprites.
 
-Les règles et fonctionnalités d'un jeu précis vivent dans un fichier de spécification séparé (voir la section 15). Un agent de code doit suivre ce document tel quel ; toute déviation doit être signalée et justifiée. Le texte est en français, les identifiants de code sont en anglais.
+Les règles et fonctionnalités d'un jeu précis vivent dans un fichier de spécification séparé (voir la section 15). Un agent de code doit suivre ce document tel quel ; toute déviation doit être signalée et justifiée. Le texte est en français, les identifiants de code sont en anglais (choisis par l'agent de code : la spécification, elle, n'en contient pas).
 
 ## 1. Périmètre
 
@@ -64,7 +64,7 @@ test/
   architecture_test.dart
 ```
 
-Les fichiers de `core` sont nommés selon le domaine du jeu et décrits dans sa spécification.
+Les fichiers de `core` sont nommés par l'agent de code selon le domaine du jeu ; la spécification est purement fonctionnelle et ne contient aucun nom de fichier ni de type.
 
 **Règle de dépendance** : `ui` → `game` → `core`. Jamais l'inverse. `settings` est lu par `game` et `ui`.
 
@@ -270,14 +270,14 @@ Ce document attend, en entrée, un **fichier de spécification du jeu** qui four
 
 - Les règles et le vocabulaire du jeu, en français.
 - Les modes de jeu et leurs paramètres, avec les préréglages de difficulté.
-- Le modèle de domaine (types, énumérations, configuration).
-- Les fonctions de règles et leurs **cas de test calculés à la main**.
+- Le modèle de domaine : les données du jeu et leurs bornes, **décrites en langage naturel, sans code**.
+- Les règles de calcul, décrites en français, et leurs **cas de test calculés à la main**.
 - Les états et le tableau de transitions de la machine à états.
 - La liste des écrans propres au jeu et la disposition du plateau.
 - Les informations cachées éventuelles et la façon de les protéger.
 - Les éléments hors périmètre et les décisions encore ouvertes.
 
-Le fichier de spécification ne répète pas ce document : il s'y réfère et ne décrit que ce qui est propre au jeu.
+Le fichier de spécification est purement fonctionnel (ni code, ni noms de types, de fonctions ou de fichiers) : c'est l'agent de code qui en tire la structure, à la fabrication. Il ne répète pas ce document : il s'y réfère et ne décrit que ce qui est propre au jeu.
 
 ## 16. Hors périmètre de cette architecture
 
