@@ -517,7 +517,7 @@
       li.dataset.status = slot.status;
       li.innerHTML = "<strong></strong><span></span>";
       li.querySelector("strong").textContent = `${slot.status === "confirmed" ? "✓ " : ""}${SLOT_LABELS[id] ?? id}`;
-      li.querySelector("span").textContent = slot.value || "…";
+      li.querySelector("span").textContent = slot.display || slot.value || "…";
       sheet.appendChild(li);
     }
   }

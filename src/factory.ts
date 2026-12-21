@@ -16,7 +16,7 @@ import { Sbx } from "./sandbox/sbx.ts";
 import { type Project, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
 import { DESIGN_FINISH_LABEL, SPEC_FINISH_LABEL, type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
-import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop } from "./workshops/designWorkshop.ts";
+import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop, displayDesignValue } from "./workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "./workshops/feedbackWorkshop.ts";
 import { SPEC_REJECTION_REASONS, SPEC_SLOTS, SpecWorkshop } from "./workshops/specWorkshop.ts";
 
@@ -302,7 +302,13 @@ export class Factory {
     const meta = project.readMeta();
     const w = this.workshopFilesOnly(project);
     const specSheet = w.spec.files.readSheet(SPEC_SLOTS);
-    const designSheet = w.design.files.readSheet(DESIGN_SLOTS);
+    const rawDesignSheet = w.design.files.readSheet(DESIGN_SLOTS);
+    const designSheet = {
+      ...rawDesignSheet,
+      slots: Object.fromEntries(
+        Object.entries(rawDesignSheet.slots).map(([id, slot]) => [id, { ...slot, display: displayDesignValue(id, slot.value) }]),
+      ),
+    };
     return {
       meta,
       specChat: w.spec.files.readHistory(meta.state.iteration),

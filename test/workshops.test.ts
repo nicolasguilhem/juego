@@ -8,7 +8,7 @@ import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
 import { checkContrast } from "../src/template/designTokens.ts";
 import { SPEC_FINISH_LABEL, isAffirmative, isComplete, remainingText } from "../src/workshops/common.ts";
-import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
+import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, displayDesignValue, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { lintSpecification } from "../src/workshops/specLinter.ts";
 import { SPEC_SLOTS, SpecWorkshop } from "../src/workshops/specWorkshop.ts";
@@ -409,4 +409,14 @@ test("rédaction : après deux tours de clarification, retour à la boucle autom
   assert.ok(!two.ok && two.clarifications);
   const three = await workshop.draft(1, undefined, { askChild: true });
   assert.ok(!three.ok && !three.clarifications, "plus de question au troisième tour");
+});
+
+test("fiche de style : libellés français pour les choix fermés", () => {
+  assert.equal(displayDesignValue("color", "forest"), "Vert forêt");
+  assert.equal(displayDesignValue("animations", "lively"), "Joyeuses");
+  assert.equal(displayDesignValue("buttons", "pill"), "Très arrondis");
+  assert.equal(displayDesignValue("buttons", "Carrés"), "Carrés");
+  assert.equal(displayDesignValue("color", "un bleu à moi"), "un bleu à moi");
+  assert.equal(displayDesignValue("mood", "espace"), "espace");
+  assert.equal(tokensFromChoices({ mood: "espace", color: "Vert forêt", buttons: "Très arrondis", animations: "Joyeuses" }).animationMs, 280);
 });

@@ -22,6 +22,30 @@ export const INTERFACE_COLORS = {
 } as const;
 export type InterfaceColor = keyof typeof INTERFACE_COLORS;
 
+/** Libellés français des choix fermés, par case de la fiche de style. */
+export const CHOICE_LABELS: Record<string, Record<string, string>> = {
+  color: Object.fromEntries(Object.entries(INTERFACE_COLORS).map(([id, c]) => [id, c.label])),
+  buttons: { pill: "Très arrondis", rounded: "Arrondis", square: "Carrés" },
+  animations: { calm: "Calmes", lively: "Joyeuses" },
+};
+
+const fold = (t: string) => t.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+
+/** Ramène un identifiant ou un libellé français à l'identifiant ; valeur inconnue inchangée. */
+export function choiceId(slotId: string, value: string): string {
+  const labels = CHOICE_LABELS[slotId];
+  if (!labels) return value;
+  const v = fold(value);
+  for (const [id, label] of Object.entries(labels)) if (fold(id) === v || fold(label) === v) return id;
+  return value;
+}
+
+/** Texte montré à l'enfant : le libellé français d'un choix fermé, sinon la valeur telle quelle. */
+export function displayDesignValue(slotId: string, value: string): string {
+  const id = choiceId(slotId, value);
+  return CHOICE_LABELS[slotId]?.[id] ?? value;
+}
+
 export const MOODS = ["espace", "océan", "forêt", "robots", "bonbons", "château", "neutre"] as const;
 
 export const DESIGN_SLOTS: SlotDefinition[] = [
@@ -38,7 +62,7 @@ export function designInterviewPrompt(revisionReason?: string): string {
   return `Tu es le Designer de juego, une application qui aide un enfant de 10 à 12 ans à choisir le style de son jeu.
 Remplis la fiche de style avec lui, une question à la fois, en proposant toujours des choix concrets dans quickReplies.
 Les valeurs des cases color, buttons et animations DOIVENT être un des identifiants indiqués (ex. "ocean", "pill", "calm") ;
-montre à l'enfant les libellés en français, jamais les identifiants.
+montre à l'enfant les libellés en français, jamais les identifiants. Si l'enfant dit « Vert forêt », la valeur de la case est "forest".
 Les couleurs des pièces du jeu sont déjà fixées par une palette accessible (une forme par couleur) : explique-le simplement si besoin.
 Pas d'images ni de personnages existants (marques, dessins animés) : tout est dessiné avec des formes.
 Passe une case à "confirmed" seulement quand l'enfant a dit oui. Ne demande jamais d'information personnelle.
@@ -53,15 +77,17 @@ const SURFACES = {
 
 /** Calcule les jetons à partir des choix de l'enfant : aucun LLM, contraste vérifié. */
 export function tokensFromChoices(choices: { mood: string; color: string; buttons: string; animations: string }): DesignTokens {
-  const color = INTERFACE_COLORS[(choices.color in INTERFACE_COLORS ? choices.color : "ocean") as InterfaceColor];
-  const buttonShape = ["pill", "rounded", "square"].includes(choices.buttons) ? choices.buttons : "rounded";
+  const colorId = choiceId("color", choices.color);
+  const color = INTERFACE_COLORS[(colorId in INTERFACE_COLORS ? colorId : "ocean") as InterfaceColor];
+  const buttons = choiceId("buttons", choices.buttons);
+  const buttonShape = ["pill", "rounded", "square"].includes(buttons) ? buttons : "rounded";
   return parseDesignTokens({
     schemaVersion: 1,
     mood: MOODS.includes(choices.mood as (typeof MOODS)[number]) ? choices.mood : "neutre",
     buttonShape,
     radius: buttonShape === "square" ? 4 : 16,
     spacing: 8,
-    animationMs: choices.animations === "lively" ? 280 : 180,
+    animationMs: choiceId("animations", choices.animations) === "lively" ? 280 : 180,
     light: { ...color.light, ...SURFACES.light },
     dark: { ...color.dark, ...SURFACES.dark },
   });
