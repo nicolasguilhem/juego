@@ -146,7 +146,8 @@ export class Fabrication {
         details: result.feedback.split("\n").slice(0, 20),
       });
     }
-    return { ok: false, attempts: max, report: reports.join("\n\n") };
+    const unresolved = this.previousReviewIssues.length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${this.previousReviewIssues.map((i) => `- ${i}`).join("\n")}`] : [];
+    return { ok: false, attempts: max, report: [...reports, ...unresolved].join("\n\n") };
   }
 
   /** Niveau de modèle : celui de l'étape, puis frontier après `escalateAfter` échecs. */
