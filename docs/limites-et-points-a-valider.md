@@ -57,3 +57,14 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 - Pas d'application de bureau ni de paquet d'installation : juego se pilote dans le navigateur, lancé depuis le dépôt (lanceurs double-clic dans `lanceurs/`, non testés sur Windows ni macOS).
 - La page n'a été exercée automatiquement que dans jsdom (parcours de premier lancement, configuration, vérification, création de projet) ; un essai à la main dans un vrai navigateur reste à faire.
 - Les questions de clarification de la spécification (incohérences levées avec l'enfant) sont couvertes par des tests à LLM scripté ; leur formulation pour un enfant de 10 ans reste à valider avec de vrais enfants.
+
+### Projets sous `/root` : `sbx create` échoue (« failed to run sandbox container »)
+
+- En mode clone, `sbx` recrée dans la VM le chemin du dépôt de l'hôte. L'utilisateur de la VM n'est pas root : `/root/...` n'y est pas inscriptible (`fatal: could not create leading directories … Permission denied`, visible seulement dans le journal du démon `~/.local/state/sandboxes/sandboxes/sandboxd/daemon.log`).
+- L'avertissement « no OpenAI credentials » est sans rapport : les clés passent par les secrets personnalisés.
+- Remède : lancer juego avec un utilisateur non root et un `projectsDir` hors de `/root`. `juego diagnostic` signale désormais ce cas (`projets-hors-root`), et l'erreur de création inclut la cause relevée dans le journal du démon.
+- Les erreurs d'infrastructure (échec d'un processus `sbx`, `git`…) sont rejouées automatiquement (`pipeline.maxInfraRetries`, 3 par défaut, délai initial `pipeline.infraRetryDelayMs` doublé à chaque fois) sans consommer de tentative ; au-delà, le projet passe en `needsAdult` avec l'erreur complète.
+
+### Journal de fabrication
+
+- `journal/evenements.jsonl` contient, pendant une fabrication : `fabricationStarted`/`Finished`/`Error`, chaque message de progression (`progress`, avec détails techniques) et chaque processus lancé (`process` : commande, arguments tronqués, code, durée, fin des sorties en cas d'échec ; jamais l'entrée standard). L'écran rejoue ce fil au rechargement (`/api/projets/<slug>/avancement`, champ `feed`) ; les détails techniques restent réservés à la session parent. Pas de rotation pour le moment.

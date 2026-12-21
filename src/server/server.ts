@@ -47,15 +47,12 @@ export function startServer(
   let factory: Factory | null = null;
   let detach: (() => void) | undefined;
   const clients = new Set<ServerResponse>();
-  const history: ProgressEvent[] = [];
   const running = new Set<string>();
 
   const useFactory = (next: Factory) => {
     detach?.();
     factory = next;
     detach = next.bus.onProgress((event) => {
-      history.push(event);
-      if (history.length > 500) history.shift();
       const payload = `data: ${JSON.stringify(event)}\n\n`;
       for (const client of clients) client.write(payload);
     });
@@ -103,7 +100,6 @@ export function startServer(
       }
       if (req.method === "GET" && url.pathname === "/api/evenements") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-        for (const event of history) res.write(`data: ${JSON.stringify(event)}\n\n`);
         clients.add(res);
         req.on("close", () => clients.delete(res));
         return;
@@ -312,7 +308,18 @@ function progressOf(factory: Factory, slug: string, running: boolean, parent: bo
     report: parent && meta.state.phase === "needsAdult" ? (meta.state.lastReason ?? "") : undefined,
     running,
     events,
+    // Fil complet de la fabrication, relu dans le journal : le détail technique est réservé au parent.
+    feed: project
+      .readJournal()
+      .filter((entry) => entry.kind === "progress" && entry.event)
+      .map((entry) => ({ at: entry.at, event: parent ? entry.event : kidView(entry.event as Record<string, unknown>) })),
   };
+}
+
+/** Retire d'un événement de progression les détails techniques (rapports, sorties de commandes). */
+function kidView(event: Record<string, unknown>): Record<string, unknown> {
+  const { technical: _t, details: _d, report: _r, path: _p, ...rest } = event;
+  return rest;
 }
 
 function str(value: unknown): string | undefined {

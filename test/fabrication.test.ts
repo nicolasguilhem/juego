@@ -9,7 +9,7 @@ import { Fabrication } from "../src/pipeline/fabrication.ts";
 import type { PlanStep } from "../src/pipeline/plan.ts";
 import { SandboxVerifier } from "../src/pipeline/verifier.ts";
 import { Git } from "../src/process/git.ts";
-import { NodeCommandRunner } from "../src/process/runner.ts";
+import { CommandError, type CommandRunner, NodeCommandRunner, type RunOptions, type RunResult } from "../src/process/runner.ts";
 import { type ProgressEvent, ProgressBus } from "../src/progress/events.ts";
 import { Sbx } from "../src/sandbox/sbx.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
@@ -35,26 +35,28 @@ const STEP_CORE: PlanStep = {
 };
 const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
 
-async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }]) {
+async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], wrap?: (inner: FakeSandboxRunner) => CommandRunner) {
   const runner = new FakeSandboxRunner(scenario);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), "juego-projets-")), runner);
   const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
   await new ProjectInitializer(runner, "flutter").initialize(project);
-  const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
+  const sbx = new Sbx(wrap ? wrap(runner) : runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
   const bus = new ProgressBus();
   const events: ProgressEvent[] = [];
   bus.onProgress((e) => events.push(e));
-  const config = { ...TEST_CONFIG, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1 } };
+  const config = { ...TEST_CONFIG, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1, maxInfraRetries: 2, infraRetryDelayMs: 1000 } };
   const reviews: string[] = [];
+  const sleeps: number[] = [];
   const fabrication = new Fabrication(project, {
     config, sbx, bus,
     agent: new OpencodeAgent(sbx, config),
     verifier: new SandboxVerifier(sbx, project.sourceGit, 1000),
     guardian: new Guardian({ llm: fakeLlm(llmResponses) }),
     testReviewer: { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [] }; } },
+    sleep: async (ms) => { sleeps.push(ms); },
     uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
   });
-  return { runner, project, fabrication, events, reviews };
+  return { runner, project, fabrication, events, reviews, sleeps };
 }
 
 test("initialisation : gabarit appliqué, widget_test supprimé, fichiers et plateforme verrouillés", async () => {
@@ -157,4 +159,56 @@ test("aucun hook git ne s'exécute sur l'hôte", async () => {
   write(dir, "a.txt", "a");
   await git.commitAll("test");
   assert.equal(existsSync(marker), false);
+});
+
+/** Fait échouer les `sbx create` demandés, comme le fait sbx quand la sandbox ne démarre pas. */
+class FlakyCreateRunner implements CommandRunner {
+  creates = 0;
+  constructor(
+    private readonly inner: FakeSandboxRunner,
+    private readonly failures: number,
+  ) {}
+  async run(command: string, args: string[], options?: RunOptions): Promise<RunResult> {
+    if (command === "sbx" && args[0] === "create" && this.creates++ < this.failures) {
+      const stderr = `${"avertissement ".repeat(100)}\nerror: failed to run sandbox container`;
+      return { exitCode: 1, stdout: "", stderr, stdoutBuffer: Buffer.alloc(0), timedOut: false };
+    }
+    return this.inner.run(command, args, options);
+  }
+}
+
+const AGENT_OK: Scenario = {
+  agent: ({ dir }) => {
+    write(dir, "test/core/feedback_test.dart", "void main() {}\n");
+    write(dir, "lib/core/feedback.dart", "int f() => 0;\n");
+  },
+  verify: () => verifyOutput({ test: 1 }),
+};
+
+test("erreur d'infrastructure : nouvelle tentative automatique, journalisée, sans consommer d'essai", async () => {
+  let flaky!: FlakyCreateRunner;
+  const { fabrication, project, sleeps, events } = await setup(AGENT_OK, undefined, (r) => (flaky = new FlakyCreateRunner(r, 2)));
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+  if (outcome.ok) assert.equal(outcome.attempts, 1, "les pannes ne comptent pas comme des essais");
+  assert.deepEqual(sleeps, [1000, 2000], "délai doublé à chaque nouvelle tentative");
+  const errors = project.readJournal().filter((e) => e.kind === "infraError");
+  assert.equal(errors.length, 2);
+  assert.match(String(errors[0]?.message), /failed to run sandbox container/, "la fin de stderr est conservée");
+  assert.ok(events.some((e) => e.type === "agentActivity" && /réessaie/.test(e.kidMessage)));
+});
+
+test("erreur d'infrastructure persistante : limite atteinte, rapport complet pour l'adulte", async () => {
+  const { fabrication, project } = await setup(AGENT_OK, undefined, (r) => new FlakyCreateRunner(r, 99));
+  const outcome = await fabrication.runPlan([STEP_TESTS]);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /failed to run sandbox container/);
+  assert.equal(project.readJournal().filter((e) => e.kind === "infraError").length, 3, "1 échec + 2 nouvelles tentatives");
+  assert.ok(project.readJournal().some((e) => e.kind === "stepFailed"));
+});
+
+test("CommandError garde la fin de stderr, où se trouve la vraie cause", () => {
+  const stderr = `${"x".repeat(3000)}\nerror: la vraie cause`;
+  const error = new CommandError("sbx create", { exitCode: 1, stdout: "", stderr, stdoutBuffer: Buffer.alloc(0), timedOut: false });
+  assert.match(error.message, /la vraie cause$/);
 });
