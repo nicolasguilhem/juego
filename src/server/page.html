@@ -81,6 +81,8 @@
   body.details .feed .tech { display: block; }
   .progress { height: 14px; border-radius: 999px; background: var(--sky); overflow: hidden; margin: 0 0 1rem; }
   .progress > div { height: 100%; width: 0; background: var(--teal); transition: width 400ms ease; }
+  .build-button { margin-top: 1rem; }
+  .build-button[hidden] { display: none; }
   .actions { display: flex; flex-direction: column; gap: 0.75rem; }
   button { font: inherit; font-weight: 700; min-height: 56px; padding: 0.75rem 1.25rem; border-radius: 999px; border: 3px solid transparent; cursor: pointer; }
   button.primary { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); font-size: 1.25rem; }
@@ -195,6 +197,7 @@
     .panel.visible > .card { overflow-y: auto; align-content: start; }
     #panel-chat.visible { overflow: hidden; }
     iframe.mockups { height: auto; }
+    #view-play main > section:first-child > .build-button { flex-shrink: 0; }
     #view-play main > section:last-child { display: flex; flex-direction: column; }
     #view-play main > section:last-child > * { flex-shrink: 0; }
     #view-play main > section:last-child > .sheet { flex: 1 1 6rem; min-height: 6rem; overflow-y: auto; margin-bottom: 0.75rem; align-content: start; }
@@ -279,13 +282,14 @@
       <div id="proposals"></div>
       <p class="error" id="survey-error" role="alert"></p>
     </div>
+
+    <button class="primary build-button" id="build" type="button">Fabriquer mon jeu</button>
   </section>
 
   <section aria-labelledby="side-title">
     <h2 id="side-title">Mon jeu</h2>
     <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
     <div class="actions" id="actions">
-      <button class="primary" id="build" type="button">Fabriquer mon jeu</button>
       <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
