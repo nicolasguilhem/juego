@@ -118,6 +118,11 @@ test("un agent qui modifie un test verrouillé est refusé, puis réussit au sec
   assert.equal(rejection?.tier, "standard");
   const second = project.readJournal().filter((e) => e.kind === "agentRun").at(-1);
   assert.equal(second?.tier, "frontier", "escalade vers le frontier après un échec");
+  const usage = project.readJournal().filter((e) => e.kind === "llmUsage" && e.role === "codingAgent").at(-1);
+  assert.equal(usage?.tier, "frontier");
+  assert.equal(typeof usage?.model, "string");
+  assert.equal(typeof usage?.promptTokens, "number");
+  assert.equal(typeof usage?.completionTokens, "number");
   assert.ok(events.some((e) => e.type === "checkResult" && !e.ok));
 });
 

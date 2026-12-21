@@ -14,6 +14,12 @@ export interface AgentTaskResult {
   timedOut: boolean;
   events: AgentEvent[];
   tokens: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  /** Durée de l'exécution de l'agent, en millisecondes. */
+  durationMs?: number;
+  /** Modèle demandé à l'agent (fournisseur/modèle). */
+  model?: string;
   /** Dernier texte produit par l'agent (son compte rendu). */
   summary: string;
 }
@@ -111,7 +117,9 @@ export class OpencodeAgent implements CodingAgent {
 
   async run(sandbox: string, prompt: string, tier: Tier, onEvent?: (e: AgentEvent) => void): Promise<AgentTaskResult> {
     const events: AgentEvent[] = [];
-    let tokens = 0;
+    let tokensIn = 0;
+    let tokensOut = 0;
+    const startedAt = performance.now();
     const result = await this.sbx.exec(
       sandbox,
       [this.config.sandbox.opencodeCommand, "run", "--format", "json", "--auto", "-m", modelForTier(this.config, tier), prompt],
@@ -121,7 +129,10 @@ export class OpencodeAgent implements CodingAgent {
           const event = parseOpencodeLine(line);
           if (!event) return;
           events.push(event);
-          if (event.kind === "step") tokens += event.tokensIn + event.tokensOut;
+          if (event.kind === "step") {
+            tokensIn += event.tokensIn;
+            tokensOut += event.tokensOut;
+          }
           onEvent?.(event);
         },
       },
@@ -131,7 +142,11 @@ export class OpencodeAgent implements CodingAgent {
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       events,
-      tokens,
+      tokens: tokensIn + tokensOut,
+      tokensIn,
+      tokensOut,
+      durationMs: Math.round(performance.now() - startedAt),
+      model: modelForTier(this.config, tier),
       summary: texts.at(-1)?.text ?? "",
     };
   }

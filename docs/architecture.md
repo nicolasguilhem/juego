@@ -127,6 +127,8 @@ Une itération d'amélioration (après les retours de l'enfant) utilise un plan 
   journal/evenements.jsonl     tout ce que juego a fait, horodaté
 ```
 
+Chaque appel à un LLM (et chaque exécution de l'agent de code) ajoute un événement `llmUsage` au journal : `role`, `tier` (catégorie), `model` (nom du modèle), `provider`, `promptTokens` (entrée), `completionTokens` (sortie), `tokens` (total, utilisé pour le budget) et `durationMs` (temps de réponse). Le coût n'est pas journalisé.
+
 ## Décisions structurantes
 
 | Décision | Raison |

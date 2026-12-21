@@ -138,6 +138,16 @@ export class Fabrication {
         : step.prompt;
       const run = await agent.run(agentBox, prompt, tier, (event) => this.relayAgentEvent(step.id, event));
       this.project.journal({ kind: "agentRun", step: step.id, attempt, tier, exitCode: run.exitCode, tokens: run.tokens, summary: run.summary.slice(0, 2000) });
+      this.project.journal({
+        kind: "llmUsage",
+        role: "codingAgent",
+        tier,
+        model: run.model,
+        promptTokens: run.tokensIn ?? 0,
+        completionTokens: run.tokensOut ?? 0,
+        tokens: run.tokens,
+        durationMs: run.durationMs,
+      });
       if (run.timedOut) return { ok: false, feedback: "L'agent a dépassé le temps maximal. Découpe le travail et va à l'essentiel." };
 
       // 2. Commit dans la sandbox puis récupération en quarantaine.

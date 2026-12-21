@@ -41,3 +41,21 @@ test("lecture tolérante du JSON", () => {
   assert.deepEqual(parseJsonLoose('Voici : {"a": 1} merci'), { ok: true, value: { a: 1 } });
   assert.equal(parseJsonLoose("rien").ok, false);
 });
+
+test("onUsage reçoit tokens séparés, durée, modèle et fournisseur", async () => {
+  const seen: Array<{ usage: any; meta: any }> = [];
+  const llm = new LlmClient(TEST_CONFIG, new Budget(1_000_000), {
+    env: { TEST_KEY: "k" },
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as { model: string };
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 10, completion_tokens: 5 }, model: body.model }), { status: 200 });
+    },
+    onUsage: (_role, _tier, usage, meta) => seen.push({ usage, meta }),
+  });
+  await llm.chat("developer", [{ role: "user", content: "x" }]);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.usage.promptTokens, 10);
+  assert.equal(seen[0]!.usage.completionTokens, 5);
+  assert.ok(seen[0]!.usage.durationMs >= 0);
+  assert.deepEqual(seen[0]!.meta, { model: "grand", provider: "test" });
+});

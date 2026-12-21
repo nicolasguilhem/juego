@@ -86,8 +86,18 @@ export class Factory {
     return new LlmClient(this.config, new Budget(this.config.llm.maxTokensPerProject, used), {
       fetch: this.options.fetch,
       env: this.env,
-      onUsage: (role, tier, usage) =>
-        project.journal({ kind: "llmUsage", role, tier, tokens: usage.promptTokens + usage.completionTokens }),
+      onUsage: (role, tier, usage, meta) =>
+        project.journal({
+          kind: "llmUsage",
+          role,
+          tier,
+          model: meta.model,
+          provider: meta.provider,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          tokens: usage.promptTokens + usage.completionTokens,
+          durationMs: usage.durationMs,
+        }),
     });
   }
 

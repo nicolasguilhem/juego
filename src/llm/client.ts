@@ -12,6 +12,8 @@ export interface ChatMessage {
 export interface Usage {
   promptTokens: number;
   completionTokens: number;
+  /** Durée de la requête, en millisecondes. */
+  durationMs?: number;
 }
 
 export interface ChatResult {
@@ -72,7 +74,7 @@ export interface LlmClientOptions {
   fetch?: FetchLike;
   env?: Record<string, string | undefined>;
   /** Appelé après chaque requête, pour le journal et l'espace parent. */
-  onUsage?: (role: Role, tier: Tier, usage: Usage) => void;
+  onUsage?: (role: Role, tier: Tier, usage: Usage, meta: { model: string; provider: string }) => void;
 }
 
 /**
@@ -104,6 +106,7 @@ export class LlmClient {
     if (opts.jsonMode) body.response_format = { type: "json_object" };
 
     let response: Response;
+    const startedAt = performance.now();
     try {
       response = await this.fetchImpl(`${provider.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
@@ -135,10 +138,12 @@ export class LlmClient {
     const usage: Usage = {
       promptTokens: data.usage?.prompt_tokens ?? 0,
       completionTokens: data.usage?.completion_tokens ?? 0,
+      durationMs: Math.round(performance.now() - startedAt),
     };
+    const model = data.model ?? ref.model;
     this.budget.record(role, usage);
-    this.options.onUsage?.(role, tier, usage);
-    return { content, usage, model: data.model ?? ref.model };
+    this.options.onUsage?.(role, tier, usage, { model, provider: provider.id });
+    return { content, usage, model };
   }
 
   /**
