@@ -252,8 +252,11 @@ export class Fabrication {
         if (hasNewTests) {
           // Tous les tests verrouillables (anciens et nouveaux) : sinon les exemples déjà couverts paraîtraient absents.
           const allTests = listFiles(join(worktree!, prefix)).map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
-          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests);
-          this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues });
+          const coreApi = listFiles(join(worktree!, "lib", "core"))
+            .filter((f) => f.endsWith(".dart"))
+            .map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, { coreApi });
+          this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
           if (!review.compliant)
             return { ok: false, feedback: reviewFeedback(review.issues) };
         }
