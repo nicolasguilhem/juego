@@ -79,7 +79,11 @@ export class Fabrication {
     return { ok: true };
   }
 
+  /** Points de la dernière relecture de tests de l'étape en cours, transmis au relecteur à la tentative suivante. */
+  private previousReviewIssues: string[] = [];
+
   async runStep(step: PlanStep): Promise<StepOutcome> {
+    this.previousReviewIssues = [];
     const max = this.deps.config.pipeline.maxAttemptsPerStep;
     let feedback = "";
     const reports: string[] = [];
@@ -255,7 +259,8 @@ export class Fabrication {
           const coreApi = listFiles(join(worktree!, "lib", "core"))
             .filter((f) => f.endsWith(".dart"))
             .map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
-          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, { coreApi });
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, { coreApi, previousIssues: this.previousReviewIssues });
+          this.previousReviewIssues = review.issues;
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
           if (!review.compliant)
             return { ok: false, feedback: reviewFeedback(review.issues) };
