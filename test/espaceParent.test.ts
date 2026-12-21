@@ -237,7 +237,7 @@ test("fin d'entretien : fiche incomplète → cases manquantes, et 409 si un tou
   const snap = factory.readSnapshot(slug);
   assert.equal(snap.specComplete, false);
   assert.equal(snap.designComplete, false);
-  assert.equal(snap.finishLabels.spec, "Sauvegarder la fiche du jeu");
+  assert.equal(snap.finishLabels.spec, "Vérifier et sauvegarder la fiche du jeu");
   assert.equal(snap.finishLabels.design, "Sauvegarder le style");
 
   // Un tour en cours (verrou pris) : message et fin répondent 409.

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { OpencodeAgent, sandboxKeyEnv } from "./agent/opencode.ts";
 import { type FactoryConfig, providerById } from "./config.ts";
@@ -48,6 +48,7 @@ function incompleteMessage(missing: Array<{ label: string }>): string {
 }
 
 /** Message montré à l'enfant quand la rédaction échoue : le détail technique reste réservé au parent. */
+const CLARIFICATION_PENDING_MESSAGE = "J'ai encore une question pour toi avant de finir ta fiche : réponds-moi dans la discussion !";
 const DRAFT_FAILED_MESSAGE = "Je n'ai pas réussi à finir cette étape cette fois-ci. Ce n'est pas de ta faute ! Réessaie dans un instant, et si ça recommence, demande à un adulte de regarder.";
 
 /** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
@@ -148,7 +149,11 @@ export class Factory {
   async specMessage(slug: string, text: string) {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
-    return this.exclusiveTurn(slug, () => this.workshops(project).spec.message(text));
+    return this.exclusiveTurn(slug, async () => {
+      const turn = await this.workshops(project).spec.message(text);
+      // Dernière question de clarification résolue : l'interface relance la rédaction.
+      return { ...turn, readyToRedraft: turn.clarificationsDone === true };
+    });
   }
 
   /** Fin de la phase 1 : rédaction contrôlée, carte d'identité, passage à la porte 1. */
@@ -171,7 +176,7 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
     const { spec } = this.workshops(project);
-    const seed = fromRejected ? spec.rejectedDraft() : undefined;
+    let seed = fromRejected ? spec.rejectedDraft() : undefined;
     if (fromRejected && !seed) throw new Error("Aucun brouillon à corriger pour ce jeu.");
     return this.exclusiveTurn(slug, async () => {
       const sheet = spec.files.readSheet(SPEC_SLOTS);
@@ -179,7 +184,13 @@ export class Factory {
         const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
         return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
       }
-      const drafted = await spec.draft(undefined, seed);
+      if (!fromRejected && spec.readClarifications()) {
+        if (spec.hasOpenClarification()) return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const };
+        seed = spec.clarifiedSeed();
+      }
+      // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
+      const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
+      if (!drafted.ok && drafted.clarifications) return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
       if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
       const card = await spec.kidCard();
       this.applyEvent(project, { type: "specReady" });
@@ -200,6 +211,7 @@ export class Factory {
     }
     const reasonId = decision.reason && decision.reason in SPEC_REJECTION_REASONS ? decision.reason : "other";
     this.workshops(project).spec.reopenSlotsFor(reasonId);
+    rmSync(this.workshops(project).spec.clarificationsPath, { force: true });
     const label = SPEC_REJECTION_REASONS[reasonId]!.label;
     this.applyEvent(project, { type: "specRejected", reason: decision.detail ? `${label} : ${decision.detail}` : label });
   }

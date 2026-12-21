@@ -249,7 +249,7 @@ test("entretien : la consigne liste les cases restantes, relance la confirmation
 
   const sheet = workshop.files.readSheet(SPEC_SLOTS);
   for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
-  assert.match(remainingText(sheet, SPEC_SLOTS, SPEC_FINISH_LABEL), /Sauvegarder la fiche du jeu/);
+  assert.match(remainingText(sheet, SPEC_SLOTS, SPEC_FINISH_LABEL), /Vérifier et sauvegarder la fiche du jeu/);
 });
 
 test("entretien : un second message pendant un tour est refusé", async () => {
@@ -339,4 +339,74 @@ test("linter : le français courant n'est pas un détail technique, et tous les 
   const bad = lintSpecification(`${base}\n## 11. Notes\n\nVoir lib/core/a.dart et computeScore(x) : entier, puis skyBlue.\n\n| Couleur |\n|---|\n| skyBlue |\n`).filter((i) => i.code === "technicalDetail");
   assert.equal(bad.length, 1);
   for (const name of ["lib/core/a.dart", "computeScore(x) :", "skyBlue"]) assert.ok(bad[0]?.detail.includes(name), name);
+});
+
+test("rédaction : une incohérence de fond est posée à l'enfant, sa réponse corrige le brouillon gardé", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: false, issues: [{ issue: "L'égalité n'est pas définie.", question: "Si vous finissez à égalité, qui gagne ?", answers: ["Personne", "On rejoue"], slots: ["win"] }] },
+    { decision: "accept" }, // question relue par le Gardien
+    { decision: "accept" }, // message de l'enfant
+    { reply: "Merci, c'est noté !", quickReplies: [], slotUpdates: [{ slot: "win", value: "égalité : on rejoue", status: "proposed" }] },
+    { decision: "accept" }, // réponse relue
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: true, issues: [] },
+    { decision: "accept" },
+  ], calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+
+  const first = await workshop.draft(undefined, undefined, { askChild: true });
+  assert.equal(first.ok, false);
+  if (first.ok) return;
+  assert.equal(first.clarifications?.length, 1);
+  assert.equal(workshop.hasOpenClarification(), true);
+  const history = workshop.files.readHistory(0);
+  assert.equal(history.at(-1)?.text, "Si vous finissez à égalité, qui gagne ?");
+  assert.deepEqual(history.at(-1)?.quickReplies, ["Personne", "On rejoue"]);
+  assert.ok(workshop.rejectedDraft(), "le brouillon est gardé pour l'adulte");
+
+  const turn = await workshop.message("On rejoue");
+  assert.equal(turn.clarificationsDone, true);
+  assert.equal(workshop.hasOpenClarification(), false);
+  assert.equal(turn.sheet.slots.win!.status, "confirmed");
+  assert.equal(turn.sheet.slots.win!.value, "égalité : on rejoue");
+
+  const seed = workshop.clarifiedSeed()!;
+  assert.match(seed.issues[0]!, /On rejoue/);
+  const second = await workshop.draft(undefined, seed, { askChild: true });
+  assert.equal(second.ok, true);
+  assert.equal(workshop.readClarifications(), undefined);
+  assert.equal(workshop.rejectedDraft(), undefined);
+  const writer = calls.filter((c) => JSON.stringify(c.messages).includes("Rédacteur de spécifications")).at(-1)!;
+  assert.match(JSON.stringify(writer.messages), /<version_precedente>[\s\S]*On rejoue/);
+});
+
+test("rédaction : après deux tours de clarification, retour à la boucle automatique", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
+    { decision: "accept" },
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
+    { decision: "accept" },
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
+  ]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const one = await workshop.draft(1, undefined, { askChild: true });
+  assert.ok(!one.ok && one.clarifications);
+  const two = await workshop.draft(1, undefined, { askChild: true });
+  assert.ok(!two.ok && two.clarifications);
+  const three = await workshop.draft(1, undefined, { askChild: true });
+  assert.ok(!three.ok && !three.clarifications, "plus de question au troisième tour");
 });

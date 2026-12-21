@@ -236,7 +236,7 @@
           <input type="text" id="message" maxlength="1500" aria-label="Mon message">
           <button class="primary" id="send" type="button">Envoyer</button>
         </div>
-        <div class="row-actions"><button class="secondary" id="draft" type="button" disabled>Sauvegarder la fiche du jeu</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
+        <div class="row-actions"><button class="secondary" id="draft" type="button" disabled>Vérifier et sauvegarder la fiche du jeu</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
         <p class="hint" id="draft-hint">Il reste des cases à remplir avant de pouvoir sauvegarder.</p>
         <div class="loader" id="loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loader-text">Je travaille sur ton jeu…</span></div>
       </div>
@@ -635,6 +635,8 @@
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
       setAwaiting(false);
       await refresh();
+      // Dernière question de clarification résolue : on réécrit la fiche sans attendre un clic.
+      if (result.readyToRedraft) await draft();
     } catch (e) {
       thinking.remove();
       setLoader("");
@@ -659,7 +661,8 @@
     document.body.classList.add("working");
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
-      if (!result.ok) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
+      // Une question de clarification est posée dans la discussion : ce n'est pas une erreur.
+      if (!result.ok && !result.clarification) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
     } catch (e) { showError("Je n'ai pas réussi cette fois. Ce n'est pas de ta faute ! Réessaie dans un instant.", [e.message]); }
     setLoader("");
     document.body.classList.remove("working");
