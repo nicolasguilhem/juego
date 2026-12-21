@@ -77,17 +77,21 @@ export const MAX_ISSUES = 10;
 export const MAX_REVIEW_POINTS = 5;
 
 /** Retour concis pour l'agent : points répétés d'abord (ils comptent le plus), puis les autres, dans l'ordre du relecteur. */
-export function reviewFeedback(issues: string[]): string {
+export function reviewPoints(issues: string[]): string {
   const repeated = issues.filter((i) => isRepeated(i));
   const fresh = issues.filter((i) => !isRepeated(i));
   const clip = clipText;
   const lines = [
     ...repeated.map((i) => `- (signalé à la tentative précédente et toujours pas corrigé) ${clip(stripRepeatedPrefix(i), 800)}`),
-    ...fresh.map((i) => `- ${clip(i, 500)}`),
+    ...fresh.map((i) => `- ${clip(i, 800)}`),
   ].slice(0, MAX_REVIEW_POINTS);
   const rest = issues.length - lines.length;
   const more = rest > 0 ? `\n(Au moins ${rest} autre(s) point(s) seront relus ensuite ; traite d'abord ceux-ci.)` : "";
-  return `Les tests ne correspondent pas à la spécification. Commence par ces points :\n${lines.join("\n")}${more}`;
+  return `${lines.join("\n")}${more}`;
+}
+
+export function reviewFeedback(issues: string[]): string {
+  return `Les tests ne correspondent pas à la spécification. Commence par ces points :\n${reviewPoints(issues)}`;
 }
 
 const reviewSchema = z.object({
@@ -128,7 +132,7 @@ N'est PAS bloquant, ne le signale pas : un test qui couvre le cas mais avec moin
 PREUVE : avant de déclarer un résultat attendu faux ou contredit (B, D), recopie dans le point la valeur de la spécification et la valeur du test que tu compares. Si la comparaison dépend d'une convention (repère, unité, indexation, ordre) que la spécification n'établit pas clairement, ce n'est pas un écart : ne le signale pas.
 Ne signale qu'un écart bloquant : (A) cas absent, (B) résultat attendu faux ou contredit, (C) validation absente, (D) propriété listée absente ou fausse. Un cas couvert par un test dont le résultat est correct est conforme.
 SUIVI : si une section <points_precedents> est fournie, ce sont les points de ta relecture précédente. Revérifie-les d'abord, un par un, sur les tests actuels. Pour chacun encore non corrigé, reprends-le dans "issues" en commençant par « ${REPEATED_PREFIX} ». Un point corrigé n'est pas repris. Ne relève ensuite de nouveaux points que s'ils sont de vrais écarts (A) à (D), ${MAX_NEW_ISSUES} au plus.
-Chaque point cite le numéro du cas ou la ligne de la rubrique, avec l'extrait de la spécification concerné entre guillemets, en une phrase, ${MAX_ISSUES} points au maximum, les plus graves d'abord.
+Chaque point cite le numéro du cas ou la ligne de la rubrique, avec l'extrait de la spécification concerné entre guillemets, en une ou deux phrases courtes (la preuve chiffrée comprise), ${MAX_ISSUES} points au maximum, les plus graves d'abord.
 Réponds en JSON : {"compliant": true|false, "issues": ["…"], "outOfScope": ["…"]}. compliant vaut true si et seulement si issues est vide.`,
         },
         { role: "user", content: `<specification>\n${specification}\n</specification>\n\n<noyau>\n${coreApi || "(aucun fichier dans lib/core)"}\n</noyau>\n\n<tests>\n${testsText}\n</tests>${previousText}` },

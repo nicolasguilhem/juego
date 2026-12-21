@@ -84,8 +84,8 @@ export class FakeSandboxRunner implements CommandRunner {
       if (inner[0] === "bash") {
         const script = inner[2]!;
         if (script.includes("# juego-restore")) {
-          await this.real.run("bash", ["-c", script], { cwd: box.dir });
-          return ok();
+          const r = await this.real.run("bash", ["-c", script], { cwd: box.dir });
+          return ok(r.stdout);
         }
         if (script.includes("git add -A")) {
           await this.real.run("git", ["-C", box.dir, "add", "-A"]);
