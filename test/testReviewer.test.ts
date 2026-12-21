@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LlmTestReviewer } from "../src/pipeline/testReviewer.ts";
+import { LlmTestReviewer, MAX_ISSUES, reviewFeedback } from "../src/pipeline/testReviewer.ts";
 import { fakeLlm } from "./helpers/fakeLlm.ts";
 
 const tests = [{ path: "test/core/a_test.dart", content: "void main() {}" }];
@@ -15,23 +15,36 @@ test("relecteur : périmètre noyau, liste fixe, machine à états et interface 
   assert.match(system, /LISTE DE CONTRÔLE FIXE/);
 });
 
-test("relecteur : conforme si et seulement si aucun point, 6 points au plus", async () => {
-  const many = Array.from({ length: 9 }, (_, i) => `cas ${i}`);
-  const r = new LlmTestReviewer(fakeLlm([{ compliant: true, issues: many }]));
-  const bad = await r.review("spec", tests);
+test("relecteur : le prompt couvre validation, propriétés et exclut la machine à états", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }], calls)).review("spec", tests);
+  const system = JSON.stringify(calls[0]!.messages[0]);
+  assert.match(system, /\(D\)/);
+  assert.match(system, /Propriétés à vérifier systématiquement/);
+  assert.match(system, /cas d'erreur de validation/);
+  assert.doesNotMatch(system, /testés dans d'autres étapes/);
+});
+
+test("relecteur : conforme si et seulement si aucun point, plafonné", async () => {
+  const many = Array.from({ length: MAX_ISSUES + 5 }, (_, i) => `cas ${i}`);
+  const bad = await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: many }])).review("spec", tests);
   assert.equal(bad.compliant, false);
-  assert.equal(bad.issues.length, 6);
-  const ok = await new LlmTestReviewer(fakeLlm([{ compliant: false, issues: [] }])).review("spec", tests);
+  assert.equal(bad.issues.length, MAX_ISSUES);
+  const ok = await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }])).review("spec", tests);
   assert.equal(ok.compliant, true);
 });
 
-import { reviewFeedback } from "../src/pipeline/fabrication.ts";
+test("relecteur : « non conforme » sans motif reste bloquant", async () => {
+  const r = await new LlmTestReviewer(fakeLlm([{ compliant: false, issues: [] }])).review("spec", tests);
+  assert.equal(r.compliant, false);
+  assert.equal(r.issues.length, 1);
+});
 
-test("retour à l'agent : 5 points au plus, lignes tronquées, reste annoncé", () => {
+test("retour à l'agent : 5 points au plus, lignes tronquées, reste annoncé sans promesse", () => {
   const issues = Array.from({ length: 8 }, (_, i) => `cas ${i} ${"x".repeat(400)}`);
   const fb = reviewFeedback(issues);
   assert.equal(fb.split("\n").filter((l) => l.startsWith("- ")).length, 5);
-  assert.match(fb, /3 autre\(s\) point\(s\)/);
+  assert.match(fb, /Au moins 3 autre\(s\) point\(s\)/);
   assert.ok(fb.split("\n").every((l) => l.length < 340));
   assert.doesNotMatch(reviewFeedback(["cas 1"]), /autre\(s\)/);
 });

@@ -9,7 +9,7 @@ import { CHECK_MESSAGES, type ProgressBus, kidMessageForAgentEvent } from "../pr
 import type { Sbx } from "../sandbox/sbx.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
-import type { TestReviewer } from "./testReviewer.ts";
+import { reviewFeedback, type TestReviewer } from "./testReviewer.ts";
 import type { Verifier } from "./verifier.ts";
 
 export interface FabricationDeps {
@@ -216,11 +216,11 @@ export class Fabrication {
       // 6. Relecture des tests contre la spécification, avant verrouillage.
       if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
         const prefix = step.lockTestsUnder;
-        const newTests = changed
-          .filter((c) => c.path.startsWith(prefix) && c.status !== "D")
-          .map((c) => ({ path: c.path, content: readFileSync(join(worktree!, c.path), "utf8") }));
-        if (newTests.length > 0) {
-          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), newTests);
+        const hasNewTests = changed.some((c) => c.path.startsWith(prefix) && c.status !== "D");
+        if (hasNewTests) {
+          // Tous les tests verrouillables (anciens et nouveaux) : sinon les exemples déjà couverts paraîtraient absents.
+          const allTests = listFiles(join(worktree!, prefix)).map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues });
           if (!review.compliant)
             return { ok: false, feedback: reviewFeedback(review.issues) };
@@ -293,15 +293,4 @@ export function sandboxName(slug: string, stepId: string, attempt: number, id: s
 
 function toPosix(p: string): string {
   return p.split(sep).join("/");
-}
-
-/** Nombre maximal de points renvoyés à l'agent après la relecture des tests : un retour court se corrige mieux. */
-export const MAX_REVIEW_POINTS = 5;
-
-/** Retour concis pour l'agent : les points les plus graves d'abord (ordre du relecteur), au plus MAX_REVIEW_POINTS. */
-export function reviewFeedback(issues: string[]): string {
-  const kept = issues.slice(0, MAX_REVIEW_POINTS).map((i) => `- ${i.length > 300 ? `${i.slice(0, 297)}...` : i}`);
-  const rest = issues.length - kept.length;
-  const more = rest > 0 ? `\n(${rest} autre(s) point(s) seront vus après ceux-ci.)` : "";
-  return `Les tests ne correspondent pas à la spécification. Corrige uniquement ces points, sans toucher au reste :\n${kept.join("\n")}${more}`;
 }
