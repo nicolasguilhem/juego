@@ -46,7 +46,7 @@ export function missingSlots(sheet: Sheet, slots: SlotDefinition[]): SlotDefinit
 
 /** Consigne déterministe ajoutée à chaque tour : ce qu'il reste à confirmer et par où continuer. */
 export const SPEC_FINISH_LABEL = "Vérifier et sauvegarder la fiche du jeu";
-export const DESIGN_FINISH_LABEL = "Sauvegarder le style";
+export const DESIGN_FINISH_LABEL = "Vérifier et sauvegarder le style";
 
 const foldLabel = (t: string) => t.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
 

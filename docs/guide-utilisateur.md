@@ -12,7 +12,7 @@ Le chef d'atelier te pose des questions sur ton jeu, une à la fois. Tu peux éc
 
 Certaines idées ne sont pas possibles dans juego (jouer sur Internet, des jeux qui vont très vite, des photos, du son). Le chef d'atelier te proposera toujours quelque chose qui ressemble à ton idée. Ce qui n'est pas possible tout de suite est rangé dans ta boîte à idées pour plus tard.
 
-Quand toute la fiche est cochée, touche « Vérifier et sauvegarder la fiche du jeu » (ou « Sauvegarder le style » pour le style). Le bouton reste grisé tant qu'il manque une case.
+Quand toute la fiche est cochée, touche « Vérifier et sauvegarder la fiche du jeu » (ou « Vérifier et sauvegarder le style » pour le style). Le bouton reste grisé tant qu'il manque une case.
 
 ### Station 2 : Je valide
 
