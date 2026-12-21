@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import type { FactoryConfig } from "../src/config.ts";
 import { Factory } from "../src/factory.ts";
 import type { CommandRunner } from "../src/process/runner.ts";
@@ -12,7 +12,7 @@ import { ParentAuth } from "../src/server/parentAuth.ts";
 import { startServer } from "../src/server/server.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
 
-const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+const tmp = makeTempDir;
 
 test("code parent : seul un hachage est écrit, erreurs limitées, verrouillage par inactivité", async () => {
   let now = 1_000;

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import {
   checkChangedFiles, checkForbiddenApis, checkHardcodedStrings, checkImports, checkSkippedTests, parsePubspecDependencies, runStaticChecks, treeHash,
 } from "../src/checks/staticChecks.ts";
 import { sha256 } from "../src/storage/projectStore.ts";
 
 function project(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "checks-"));
+  const dir = makeTempDir("checks-");
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), content);

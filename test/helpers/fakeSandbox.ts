@@ -1,5 +1,5 @@
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { makeTempDir } from "./tmp.ts";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NodeCommandRunner, type CommandRunner, type RunOptions, type RunResult } from "../../src/process/runner.ts";
 
@@ -54,7 +54,7 @@ export class FakeSandboxRunner implements CommandRunner {
     if (sub === "create") {
       const name = args[args.indexOf("--name") + 1]!;
       const source = args.at(-1)!;
-      const dir = mkdtempSync(join(tmpdir(), `fake-${name}-`));
+      const dir = makeTempDir(`fake-${name}-`);
       await this.real.run("git", ["clone", "-q", source, dir]);
       await this.real.run("git", ["-C", source, "remote", "add", `sandbox-${name}`, dir]);
       this.sandboxes.set(name, { dir, source, home: new Map() });

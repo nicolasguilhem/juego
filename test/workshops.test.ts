@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
@@ -19,7 +19,7 @@ const SPEC = new URL("../docs/exemples/specification-mastermind.md", import.meta
 const MASTERMIND = readFileSync(SPEC, "utf8");
 
 async function newProject(withSpec = false) {
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "ateliers-")), new NodeCommandRunner());
+  const store = new ProjectStore(makeTempDir("ateliers-"), new NodeCommandRunner());
   return store.create({ name: "Mon jeu", architecturePath: ARCH, specificationPath: withSpec ? SPEC : undefined, hostPlatform: "linux" });
 }
 

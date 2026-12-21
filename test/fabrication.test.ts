@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import { OpencodeAgent } from "../src/agent/opencode.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { Fabrication } from "../src/pipeline/fabrication.ts";
@@ -38,7 +38,7 @@ const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
 
 async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], reviewer?: TestReviewer, wrap?: (inner: FakeSandboxRunner) => CommandRunner) {
   const runner = new FakeSandboxRunner(scenario);
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), "juego-projets-")), runner);
+  const store = new ProjectStore(makeTempDir("juego-projets-"), runner);
   const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
   await new ProjectInitializer(runner, "flutter").initialize(project);
   const sbx = new Sbx(wrap ? wrap(runner) : runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
@@ -151,7 +151,7 @@ test("dépendance ajoutée, texte refusé par le Gardien, couverture insuffisant
 });
 
 test("aucun hook git ne s'exécute sur l'hôte", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hooks-"));
+  const dir = makeTempDir("hooks-");
   const git = new Git(new NodeCommandRunner(), dir);
   await git.init();
   const marker = join(dir, "hook-execute");

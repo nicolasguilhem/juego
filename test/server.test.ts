@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import { Factory } from "../src/factory.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { isLocalHost, startServer } from "../src/server/server.ts";
@@ -16,7 +15,7 @@ test("en-tête Host : seuls 127.0.0.1 et localhost sur le bon port sont accepté
 });
 
 test("API : jeton exigé, création de projet, nom refusé par le lexique", async () => {
-  const config = { ...TEST_CONFIG, projectsDir: mkdtempSync(join(tmpdir(), "serveur-")) };
+  const config = { ...TEST_CONFIG, projectsDir: makeTempDir("serveur-") };
   const factory = new Factory(config, new NodeCommandRunner(), { env: { TEST_KEY: "k" } });
   const port = 43000 + Math.floor(Math.random() * 1000);
   const server = await startServer(factory, port);

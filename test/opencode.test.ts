@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { makeTempDir } from "./helpers/tmp.ts";
 import { buildOpencodeConfig, parseOpencodeLine, sandboxKeyEnv } from "../src/agent/opencode.ts";
 import { kidMessageForAgentEvent } from "../src/progress/events.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
@@ -33,7 +34,7 @@ test("la sandbox de vérification refuse tout le réseau, pas celle de l'agent",
   const { FakeSandboxRunner } = await import("./helpers/fakeSandbox.ts");
   const runner = new FakeSandboxRunner({} as never);
   const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
-  const dir = (await import("node:fs")).mkdtempSync((await import("node:os")).tmpdir() + "/juego-sbx-");
+  const dir = makeTempDir("juego-sbx-");
   await (await import("node:child_process")).execFileSync("git", ["init", "-q", dir]);
   await sbx.createAgentSandbox("agent-1", dir);
   await sbx.createVerifySandbox("verif-1", dir);
