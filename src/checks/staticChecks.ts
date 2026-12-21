@@ -25,6 +25,7 @@ export type ViolationCode =
   | "forbiddenPath"
   | "forbiddenApi"
   | "hardcodedString"
+  | "skippedTest"
   | "networkPermission"
   | "invalidArb"
   | "missingFile";
@@ -92,6 +93,9 @@ export function runStaticChecks(input: StaticCheckInput): StaticCheckReport {
     violations.push(...checkImports(rel, content, input.dartPackage));
     violations.push(...checkForbiddenApis(rel, content));
     if (rel.startsWith("lib/ui/")) violations.push(...checkHardcodedStrings(rel, content));
+  }
+  for (const file of listFiles(join(input.dir, "test")).filter((f) => f.endsWith(".dart"))) {
+    violations.push(...checkSkippedTests(toPosix(relative(input.dir, file)), readFileSync(file, "utf8")));
   }
   violations.push(...checkManifests(input.dir));
   const arb = readArb(input.dir);
@@ -316,6 +320,27 @@ export function checkHardcodedStrings(rel: string, content: string): Violation[]
     }
   }
   return violations;
+}
+
+const SKIP_PATTERNS = [/\bskip\s*:/, /@Skip\b/, /\bmarkTestSkipped\b/];
+
+/**
+ * Un test désactivé fait passer `flutter test` sans rien vérifier. Les tests
+ * rouges sont normaux tant que les règles ne sont pas implémentées : seul un
+ * test qui ne s'exécute pas est refusé. Les commentaires et le contenu des
+ * chaînes sont ignorés.
+ */
+export function checkSkippedTests(rel: string, content: string): Violation[] {
+  const code = stripComments(content).replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, '""');
+  if (!SKIP_PATTERNS.some((re) => re.test(code))) return [];
+  return [
+    {
+      code: "skippedTest",
+      path: rel,
+      detail:
+        "Un test est désactivé (skip). Retire-le : un test qui échoue est normal tant que le code n'est pas écrit, mais un test désactivé ne vérifie rien et n'est pas accepté.",
+    },
+  ];
 }
 
 export function checkManifests(dir: string): Violation[] {
