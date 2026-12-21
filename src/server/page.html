@@ -436,6 +436,12 @@
     }
     const last = entries.filter((e) => e.from === "factory").at(-1);
     renderQuick(last && last.quickReplies ? last.quickReplies : []);
+    scrollChatToBottom();
+  }
+
+  // Sans effet tant que le panneau est masqué (scrollHeight = 0) : à rappeler après show("panel-chat").
+  function scrollChatToBottom() {
+    const chat = $("chat");
     chat.scrollTop = chat.scrollHeight;
   }
 
@@ -596,6 +602,7 @@
             renderChat(phase === "specInterview" ? snapshot.specChat : snapshot.designChat);
       if ((phase === "specInterview" ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(phase === "specInterview" ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
       show("panel-chat");
+      scrollChatToBottom();
     } else if (phase === "specGate") { renderCard(snapshot.card); show("panel-spec-gate"); }
     else if (phase === "designGate") { $("mockups").src = `/api/projets/${encodeURIComponent(project.slug)}/maquettes`; show("panel-design-gate"); }
     else if (phase === "feedback") { renderSurvey(); show("panel-survey"); }
@@ -621,7 +628,7 @@
     const li = document.createElement("li"); li.className = "kid"; li.textContent = text; chat.appendChild(li);
     const thinking = document.createElement("li"); thinking.className = "factory"; thinking.textContent = "…"; chat.appendChild(thinking);
     setLoader("Je réfléchis à ta réponse…");
-    chat.scrollTop = chat.scrollHeight;
+    scrollChatToBottom();
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
       setLoader("");
