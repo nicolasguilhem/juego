@@ -223,7 +223,7 @@ export class Fabrication {
           const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), newTests);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues });
           if (!review.compliant)
-            return { ok: false, feedback: `Les tests ne correspondent pas à la spécification :\n${review.issues.map((i) => `- ${i}`).join("\n")}` };
+            return { ok: false, feedback: reviewFeedback(review.issues) };
         }
       }
 
@@ -293,4 +293,15 @@ export function sandboxName(slug: string, stepId: string, attempt: number, id: s
 
 function toPosix(p: string): string {
   return p.split(sep).join("/");
+}
+
+/** Nombre maximal de points renvoyés à l'agent après la relecture des tests : un retour court se corrige mieux. */
+export const MAX_REVIEW_POINTS = 5;
+
+/** Retour concis pour l'agent : les points les plus graves d'abord (ordre du relecteur), au plus MAX_REVIEW_POINTS. */
+export function reviewFeedback(issues: string[]): string {
+  const kept = issues.slice(0, MAX_REVIEW_POINTS).map((i) => `- ${i.length > 300 ? `${i.slice(0, 297)}...` : i}`);
+  const rest = issues.length - kept.length;
+  const more = rest > 0 ? `\n(${rest} autre(s) point(s) seront vus après ceux-ci.)` : "";
+  return `Les tests ne correspondent pas à la spécification. Corrige uniquement ces points, sans toucher au reste :\n${kept.join("\n")}${more}`;
 }
