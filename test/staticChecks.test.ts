@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
-  checkChangedFiles, checkForbiddenApis, checkHardcodedStrings, checkImports, parsePubspecDependencies, runStaticChecks, treeHash,
+  checkChangedFiles, checkForbiddenApis, checkHardcodedStrings, checkImports, checkSkippedTests, parsePubspecDependencies, runStaticChecks, treeHash,
 } from "../src/checks/staticChecks.ts";
 import { sha256 } from "../src/storage/projectStore.ts";
 
@@ -100,4 +100,19 @@ test("chemins interdits, permission réseau et chaînes ARB extraites", () => {
   assert.ok(codes.includes("forbiddenPath"));
   assert.ok(codes.includes("networkPermission"));
   assert.deepEqual(report.arbStrings, [{ key: "win", value: "Bravo !" }]);
+});
+
+test("les tests désactivés sont refusés, pas les mots « skip » dans une chaîne ou un commentaire", () => {
+  assert.equal(checkSkippedTests("test/a_test.dart", "test('x', () {}, skip: true);")[0]?.code, "skippedTest");
+  assert.equal(checkSkippedTests("test/a_test.dart", "test('x', () {}, skip : 'plus tard');")[0]?.code, "skippedTest");
+  assert.equal(checkSkippedTests("test/a_test.dart", "@Skip('x')\nlibrary;")[0]?.code, "skippedTest");
+  assert.equal(checkSkippedTests("test/a_test.dart", "markTestSkipped('x');")[0]?.code, "skippedTest");
+  assert.equal(checkSkippedTests("test/a_test.dart", "test('skip: oui', () {}); // skip: non\n/* @Skip */").length, 0);
+  assert.equal(checkSkippedTests("test/a_test.dart", "test('x', () { expect(1, 1); });").length, 0);
+});
+
+test("runStaticChecks refuse un test désactivé sous test/", () => {
+  const dir = project({ "pubspec.yaml": PUBSPEC, "test/core/a_test.dart": "void main() { test('x', () {}, skip: true); }" });
+  const report = runStaticChecks({ dir, dartPackage: "jeu", lockedFiles: {}, lockedDirs: {} });
+  assert.ok(report.violations.some((v) => v.code === "skippedTest" && v.path === "test/core/a_test.dart"));
 });
