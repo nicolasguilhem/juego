@@ -66,7 +66,7 @@ export const configSchema = z.object({
   flutter: z.object({ command: z.string().default("flutter") }).default({}),
   pipeline: z
     .object({
-      maxAttemptsPerStep: z.number().int().min(1).max(10).default(3),
+      maxAttemptsPerStep: z.number().int().min(1).max(10).default(4),
       /** Nombre d'échecs au niveau standard avant de passer au frontier pour une correction. */
       escalateAfter: z.number().int().min(1).default(1),
       /** Nouvelles tentatives automatiques après une erreur d'infrastructure (sbx, git…), distinctes des refus des contrôles. */

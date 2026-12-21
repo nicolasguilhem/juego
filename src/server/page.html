@@ -975,7 +975,7 @@
       tiers: { light: { provider: "principal", model: "" }, standard: { provider: "principal", model: "" }, frontier: { provider: "principal", model: "" } },
       roleOverrides: {}, maxTokensPerProject: 2000000, requestTimeoutMs: 120000 },
     sandbox: { sbxCommand: "sbx", flutterKit: "./kit/juego-flutter", agentWorkload: "opencode", verifyWorkload: "shell", opencodeCommand: "opencode", extraAllowedHosts: ["registry.npmjs.org:443"] },
-    flutter: { command: "flutter" }, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1 },
+    flutter: { command: "flutter" }, pipeline: { maxAttemptsPerStep: 4, escalateAfter: 1 },
   };
   let cfg = null, cfgMeta = null;
   const TIER_NAMES = { light: "Léger (entretiens)", standard: "Standard (spécification, design, gardien)", frontier: "Avancé (agent de code, conformité)" };
