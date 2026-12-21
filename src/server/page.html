@@ -497,7 +497,9 @@
   function renderQuick(replies) {
     const quick = $("quick");
     quick.innerHTML = "";
+    const labels = snapshot && snapshot.finishLabels ? Object.values(snapshot.finishLabels) : [];
     for (const r of replies) {
+      if (labels.includes(r)) continue;
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = r;

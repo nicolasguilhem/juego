@@ -7,7 +7,7 @@ import { Guardian } from "../src/guardrails/guardian.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
 import { checkContrast } from "../src/template/designTokens.ts";
-import { SPEC_FINISH_LABEL, isAffirmative, isComplete, remainingText } from "../src/workshops/common.ts";
+import { DESIGN_FINISH_LABEL, SPEC_FINISH_LABEL, isAffirmative, isComplete, remainingText, withoutFinishLabels } from "../src/workshops/common.ts";
 import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, displayDesignValue, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { lintSpecification } from "../src/workshops/specLinter.ts";
@@ -419,4 +419,10 @@ test("fiche de style : libellés français pour les choix fermés", () => {
   assert.equal(displayDesignValue("color", "un bleu à moi"), "un bleu à moi");
   assert.equal(displayDesignValue("mood", "espace"), "espace");
   assert.equal(tokensFromChoices({ mood: "espace", color: "Vert forêt", buttons: "Très arrondis", animations: "Joyeuses" }).animationMs, 280);
+});
+
+test("suggestions : le libellé du bouton de fin est retiré, les autres restent", () => {
+  assert.deepEqual(withoutFinishLabels(["Sauvegarder le style", "Je change la couleur"]), ["Je change la couleur"]);
+  assert.deepEqual(withoutFinishLabels(["sauvegarder le STYLE", SPEC_FINISH_LABEL.toUpperCase(), "Oui"]), ["Oui"]);
+  assert.deepEqual(withoutFinishLabels([DESIGN_FINISH_LABEL]), []);
 });
