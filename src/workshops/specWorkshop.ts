@@ -86,7 +86,7 @@ const conformityIssueSchema = z.union([
   z.object({
     issue: z.string(),
     question: z.string().optional(),
-    answers: z.array(z.string()).max(4).optional(),
+    answers: z.array(z.string()).transform((a) => a.slice(0, 4)).optional(),
     slots: z.array(z.string()).optional(),
   }),
 ]);
@@ -98,6 +98,8 @@ const MAX_CLARIFICATION_ROUNDS = 2;
 
 /** Une incohérence fonctionnelle à lever avec l'enfant, et sa réponse une fois donnée. */
 export interface Clarification {
+  /** Ligne d'issue exacte dont cette question est tirée (clé de rapprochement). */
+  source: string;
   issue: string;
   question: string;
   answers: string[];
@@ -177,6 +179,14 @@ export class SpecWorkshop {
       kidText,
     );
     if (!clarifications || !current || result.guardian) return result;
+    // La réponse du LLM a été remplacée par le repli du Gardien : la question suivante (ou la conclusion) est posée telle que mémorisée.
+    if (result.fallback) {
+      const reply = next ? next.question : "C'est réglé, je réécris ta fiche maintenant.";
+      const quickReplies = next ? next.answers : [];
+      this.files.appendHistory(state.iteration, { from: "factory", text: reply, quickReplies });
+      result.reply = reply;
+      result.quickReplies = quickReplies;
+    }
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     this.writeClarifications(clarifications);
@@ -271,7 +281,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
           questions = conformity.issues.flatMap((i): Clarification[] =>
             typeof i === "string" || !i.question?.trim()
               ? []
-              : [{ issue: i.issue, question: i.question.trim(), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
+              : [{ source: `[conformité] ${i.issue}`, issue: i.issue, question: i.question.trim(), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
           );
         }
       }
@@ -330,6 +340,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
     return {
       issues: wrong.map((e) => `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`),
       questions: wrong.map((e) => ({
+        source: `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`,
         issue: `[exemple ${e.id}] « ${e.expectedInSpec} » ou « ${e.recomputed} » ?`,
         question: `Dans un de tes exemples, je ne sais pas quel résultat est le bon : « ${e.expectedInSpec} » ou « ${e.recomputed} » ? Lequel est le bon pour ton jeu ?`,
         answers: [e.expectedInSpec, e.recomputed].filter((a) => a.length <= 60),
@@ -339,7 +350,8 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
   }
 
   get clarificationsPath(): string {
-    return join(this.deps.project.inputsDir, "clarifications.json");
+    // Hors du dépôt git des entrants : les réponses brutes de l'enfant n'y sont pas versionnées.
+    return join(dirname(this.deps.project.rejectedSpecificationPath), "clarifications.json");
   }
 
   readClarifications(): ClarificationState | undefined {
@@ -366,8 +378,8 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       if (verdict.decision === "accept") items.push(q);
     }
     if (items.length === 0) return undefined;
-    const covered = new Set(items.map((i) => i.issue));
-    const otherIssues = issues.filter((i) => ![...covered].some((c) => i.includes(c)));
+    const covered = new Set(items.map((i) => i.source));
+    const otherIssues = issues.filter((i) => !covered.has(i));
     this.keepDraft({ markdown, issues, rank });
     this.writeClarifications({ round, items, otherIssues });
     project.journal({ kind: "specClarificationAsked", round, questions: items.map((i) => i.question) });
