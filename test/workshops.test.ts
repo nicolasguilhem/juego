@@ -423,6 +423,6 @@ test("fiche de style : libellés français pour les choix fermés", () => {
 
 test("suggestions : le libellé du bouton de fin est retiré, les autres restent", () => {
   assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder le style", "Je change la couleur"]), ["Je change la couleur"]);
-  assert.deepEqual(withoutFinishLabels(["sauvegarder le STYLE", SPEC_FINISH_LABEL.toUpperCase(), "Oui"]), ["Oui"]);
+  assert.deepEqual(withoutFinishLabels(["vérifier et sauvegarder le STYLE", SPEC_FINISH_LABEL.toUpperCase(), "Oui"]), ["Oui"]);
   assert.deepEqual(withoutFinishLabels([DESIGN_FINISH_LABEL]), []);
 });
