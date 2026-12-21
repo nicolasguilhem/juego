@@ -10,7 +10,7 @@ import { CommandError } from "../process/runner.ts";
 import type { Sbx } from "../sandbox/sbx.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
-import { reviewFeedback, type TestReviewer } from "./testReviewer.ts";
+import { reviewFeedback, reviewPoints, type TestReviewer } from "./testReviewer.ts";
 import type { Verifier } from "./verifier.ts";
 
 export interface FabricationDeps {
@@ -43,7 +43,9 @@ export const GENERATED_ARTIFACTS = ["pubspec.lock", "analysis_options.yaml"];
 /** Script qui ramène chaque chemin à son état de la révision de base (ou le supprime s'il n'y existait pas). */
 export function restoreGeneratedScript(base: string, paths: string[]): string {
   const quoted = paths.map((p) => `'${p.replace(/'/g, "")}'`).join(" ");
-  return `# juego-restore\nfor p in ${quoted}; do if git cat-file -e "${base}:$p" 2>/dev/null; then git checkout -q "${base}" -- "$p" && git clean -fdq -- "$p"; else rm -rf -- "$p"; fi; done`;
+  // Chemin présent dans la base : on le désindexe (fichiers ajoutés puis commités ou indexés par l'agent),
+  // on restaure la base, puis on supprime les fichiers non suivis. Chaque chemin modifié est signalé par « restored: ».
+  return `# juego-restore\nfor p in ${quoted}; do if [ -n "$(git status --porcelain -- "$p")" ] || ! git diff --quiet "${base}" -- "$p" 2>/dev/null; then echo "restored: $p"; fi; if git cat-file -e "${base}:$p" 2>/dev/null; then git rm -rfq --cached -- "$p" 2>/dev/null; git checkout -q "${base}" -- "$p" && git clean -fdq -- "$p" || exit 1; else git rm -rfq --cached -- "$p" 2>/dev/null; rm -rf -- "$p"; fi; done`;
 }
 
 /**
@@ -90,6 +92,7 @@ export class Fabrication {
 
   /** Points de la dernière relecture de tests de l'étape en cours, transmis au relecteur à la tentative suivante. */
   private previousReviewIssues: string[] = [];
+  private restoredNote = "";
 
   async runStep(step: PlanStep): Promise<StepOutcome> {
     this.previousReviewIssues = [];
@@ -97,7 +100,10 @@ export class Fabrication {
     let feedback = "";
     const reports: string[] = [];
     let infraRetries = 0;
+    const unresolvedBlock = (): string[] =>
+      this.previousReviewIssues.length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${reviewPoints(this.previousReviewIssues)}`] : [];
     for (let attempt = 1; attempt <= max; attempt++) {
+      this.restoredNote = "";
       this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: max });
       const tier = this.tierFor(step, attempt);
       let result: AttemptResult;
@@ -113,7 +119,7 @@ export class Fabrication {
         this.project.journal({ kind: "infraError", step: step.id, attempt, retry: final ? undefined : infraRetries + 1, maxRetries: limit, final, message: detail });
         if (final) {
           reports.push(`Erreur d'infrastructure, abandon après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`);
-          return { ok: false, attempts: attempt, report: reports.join("\n\n") };
+          return { ok: false, attempts: attempt, report: [...reports, ...unresolvedBlock()].join("\n\n") };
         }
         const delay = this.deps.config.pipeline.infraRetryDelayMs * 2 ** infraRetries;
         infraRetries++;
@@ -134,8 +140,9 @@ export class Fabrication {
       // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
       feedback =
         !result.fromReview && this.previousReviewIssues.length > 0
-          ? `${result.feedback}\n\nPoints relevés par la relecture de conformité et toujours à corriger :\n${reviewFeedback(this.previousReviewIssues)}`
+          ? `${result.feedback}\n\nPoints relevés par la relecture à une tentative précédente (non revérifiés depuis, à garder en tête) :\n${reviewPoints(this.previousReviewIssues)}`
           : result.feedback;
+      if (this.restoredNote) feedback += `\n\n${this.restoredNote}`;
       reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
       this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
       this.deps.bus.emitProgress({
@@ -146,8 +153,7 @@ export class Fabrication {
         details: result.feedback.split("\n").slice(0, 20),
       });
     }
-    const unresolved = this.previousReviewIssues.length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${this.previousReviewIssues.map((i) => `- ${i}`).join("\n")}`] : [];
-    return { ok: false, attempts: max, report: [...reports, ...unresolved].join("\n\n") };
+    return { ok: false, attempts: max, report: [...reports, ...unresolvedBlock()].join("\n\n") };
   }
 
   /** Niveau de modèle : celui de l'étape, puis frontier après `escalateAfter` échecs. */
@@ -201,7 +207,10 @@ export class Fabrication {
       if (run.timedOut) return { ok: false, feedback: "L'agent a dépassé le temps maximal. Découpe le travail et va à l'essentiel." };
 
       // 1b. Les artefacts réécrits par `flutter pub get` ne viennent pas d'un choix de l'agent : retour à l'état de base.
-      await sbx.bash(agentBox, restoreGeneratedScript(base, [...GENERATED_ARTIFACTS, meta.hostPlatform]));
+      const restore = await sbx.bash(agentBox, restoreGeneratedScript(base, [...GENERATED_ARTIFACTS, meta.hostPlatform]));
+      const restored = (restore.stdout ?? "").split("\n").filter((l) => l.startsWith("restored: ")).map((l) => l.slice(10));
+      this.project.journal({ kind: "generatedRestored", step: step.id, attempt, exitCode: restore.exitCode, paths: restored });
+      if (restored.length > 0) this.restoredNote = `Note : ces fichiers générés par les outils Flutter ont été ramenés à leur état d'origine avant le contrôle (ne les modifie pas) : ${restored.join(", ")}.`;
 
       // 2. Commit dans la sandbox puis récupération en quarantaine.
       await sbx.bash(
