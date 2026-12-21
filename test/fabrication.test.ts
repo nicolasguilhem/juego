@@ -239,6 +239,26 @@ test("les artefacts réécrits par pub get sont restaurés avant le commit : pas
   assert.equal(existsSync(join(project.sourceDir, "linux/flutter/generated_plugins.cmake")), false);
 });
 
+test("échec final : le rapport pour l'adulte liste les points de relecture non résolus", async () => {
+  const reviewer: TestReviewer = { review: async () => ({ compliant: false, issues: ["cas 3 absent"], outOfScope: [] }) };
+  let call = 0;
+  const { fabrication } = await setup(
+    {
+      agent: ({ dir }) => {
+        call++;
+        write(dir, "lib/core/feedback.dart", `int f() => 1; // ${call}\n`);
+        write(dir, "test/core/feedback_test.dart", `void main() {} // ${call}\n`);
+      },
+      verify: () => verifyOutput({ test: 1 }),
+    },
+    undefined,
+    reviewer,
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /non résolus à la fin :\n- cas 3 absent/);
+});
+
 test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'annonce, skip interdit à l'étape 2a", async () => {
   const { buildAgentsMd, initialPlan } = await import("../src/pipeline/plan.ts");
   const md = buildAgentsMd({ gameName: "Jeu", dartPackage: "jeu", lockedPaths: [] });
