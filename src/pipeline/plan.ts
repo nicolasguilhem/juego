@@ -39,7 +39,8 @@ export function initialPlan(): PlanStep[] {
       prompt: `${COMMON}
 Étape 2a du plan. Écris dans test/core/ les tests du noyau (lib/core) à partir de TOUS les exemples calculés à la main de la spécification, des propriétés générales et de chaque cas d'erreur de validation.
 Crée dans lib/core/ uniquement les déclarations nécessaires pour que les tests compilent (types, signatures) ; les corps des fonctions de règles lèvent UnimplementedError. N'implémente pas les règles.
-Ne modifie pas les résultats attendus des exemples de la spécification.`,
+Ne modifie pas les résultats attendus des exemples de la spécification.
+Ces tests ÉCHOUENT forcément (UnimplementedError) : c'est attendu à cette étape, laisse-les rouges. N'utilise jamais skip, @Skip ni markTestSkipped : un test désactivé est refusé.`,
       criteria: { analyze: true, tests: "compile", requireTestsUnder: "test/core/" },
       lockTestsUnder: "test/core/",
       reviewTestsAgainstSpec: true,
@@ -168,7 +169,7 @@ ${locked}
 3. Aucune dépendance nouvelle. Aucun accès réseau. N'utilise jamais dart:io, dart:ffi, dart:isolate, ni d'image bitmap ou de police externe.
 4. Toute chaîne affichée ou libellé d'accessibilité va dans lib/l10n/app_fr.arb, en français simple et bienveillant.
 5. Respecte les couches : ui → game → core ; lib/core est du Dart pur sans aucun import de package.
-6. Avant de terminer : \`flutter pub get --offline\`, \`flutter analyze\` puis \`flutter test\`. Corrige jusqu'à ce que ce soit vert.
+6. Avant de terminer : \`flutter pub get --offline\`, \`flutter analyze --no-pub\` puis \`flutter test --no-pub\`. \`flutter analyze\` doit être vert. \`flutter test\` doit l'être aussi, SAUF si l'énoncé de l'étape dit que des tests rouges sont attendus : alors laisse-les échouer et ne les désactive jamais (pas de skip). Si \`flutter pub get --offline\` échoue, ne tente pas de le réparer : juego résout les paquets lui-même, continue avec \`--no-pub\`.
 7. Tu n'as pas besoin de faire de commit : juego s'en charge.
 8. Termine par un compte rendu de trois lignes maximum.
 
