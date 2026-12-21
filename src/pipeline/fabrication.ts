@@ -10,7 +10,7 @@ import { CommandError } from "../process/runner.ts";
 import type { Sbx } from "../sandbox/sbx.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
-import type { TestReviewer } from "./testReviewer.ts";
+import { reviewFeedback, type TestReviewer } from "./testReviewer.ts";
 import type { Verifier } from "./verifier.ts";
 
 export interface FabricationDeps {
@@ -248,14 +248,14 @@ export class Fabrication {
       // 6. Relecture des tests contre la spécification, avant verrouillage.
       if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
         const prefix = step.lockTestsUnder;
-        const newTests = changed
-          .filter((c) => c.path.startsWith(prefix) && c.status !== "D")
-          .map((c) => ({ path: c.path, content: readFileSync(join(worktree!, c.path), "utf8") }));
-        if (newTests.length > 0) {
-          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), newTests);
+        const hasNewTests = changed.some((c) => c.path.startsWith(prefix) && c.status !== "D");
+        if (hasNewTests) {
+          // Tous les tests verrouillables (anciens et nouveaux) : sinon les exemples déjà couverts paraîtraient absents.
+          const allTests = listFiles(join(worktree!, prefix)).map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues });
           if (!review.compliant)
-            return { ok: false, feedback: `Les tests ne correspondent pas à la spécification :\n${review.issues.map((i) => `- ${i}`).join("\n")}` };
+            return { ok: false, feedback: reviewFeedback(review.issues) };
         }
       }
 
