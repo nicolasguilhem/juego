@@ -456,7 +456,7 @@
 
   function setAwaiting(on) {
     awaitingReply = on;
-    for (const el of [$("message"), $("send"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
+    for (const el of [$("message"), $("send"), $("rejected-open"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
     updateDraftButton();
   }
 
@@ -465,7 +465,8 @@
     const phase = snapshot && snapshot.meta ? snapshot.meta.state.phase : null;
     const design = phase === "designInterview";
     const complete = Boolean(snapshot && (design ? snapshot.designComplete : snapshot.specComplete));
-    $("draft").textContent = design ? "Sauvegarder le style" : "Sauvegarder la fiche du jeu";
+    const labels = snapshot && snapshot.finishLabels;
+    if (labels) $("draft").textContent = design ? labels.design : labels.spec;
     $("draft").disabled = awaitingReply || !complete;
     $("draft-hint").hidden = complete || awaitingReply;
   }
@@ -650,8 +651,8 @@
     } catch (e) { showError("Je n'ai pas réussi cette fois. Ce n'est pas de ta faute ! Réessaie dans un instant.", [e.message]); }
     setLoader("");
     document.body.classList.remove("working");
+    try { await refresh(); } catch (e) { /* l'affichage se rafraîchira au prochain tour */ }
     setAwaiting(false);
-    refresh();
   }
 
   function askAdultThen(callback) {

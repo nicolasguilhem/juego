@@ -234,6 +234,12 @@ test("fin d'entretien : fiche incomplète → cases manquantes, et 409 si un tou
   assert.ok(incomplete.missing.length > 0);
   assert.match(incomplete.issues[0]!, /Il reste encore à finir : .+\./);
 
+  const snap = factory.readSnapshot(slug);
+  assert.equal(snap.specComplete, false);
+  assert.equal(snap.designComplete, false);
+  assert.equal(snap.finishLabels.spec, "Sauvegarder la fiche du jeu");
+  assert.equal(snap.finishLabels.design, "Sauvegarder le style");
+
   // Un tour en cours (verrou pris) : message et fin répondent 409.
   const internals = factory as unknown as { interviewing: Set<string> };
   internals.interviewing.add(slug);

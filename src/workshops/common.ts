@@ -45,7 +45,10 @@ export function missingSlots(sheet: Sheet, slots: SlotDefinition[]): SlotDefinit
 }
 
 /** Consigne déterministe ajoutée à chaque tour : ce qu'il reste à confirmer et par où continuer. */
-export function remainingText(sheet: Sheet, slots: SlotDefinition[], finishLabel = "Sauvegarder la fiche du jeu"): string {
+export const SPEC_FINISH_LABEL = "Sauvegarder la fiche du jeu";
+export const DESIGN_FINISH_LABEL = "Sauvegarder le style";
+
+export function remainingText(sheet: Sheet, slots: SlotDefinition[], finishLabel: string): string {
   const missing = missingSlots(sheet, slots);
   if (missing.length === 0) return `Toutes les cases sont confirmées : dis à l'enfant que sa fiche est complète et qu'il peut toucher le bouton « ${finishLabel} ». Ne pose plus de question.`;
   const first = missing[0]!;

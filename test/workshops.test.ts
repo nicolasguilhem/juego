@@ -7,7 +7,7 @@ import { Guardian } from "../src/guardrails/guardian.ts";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
 import { checkContrast } from "../src/template/designTokens.ts";
-import { isAffirmative, isComplete, remainingText } from "../src/workshops/common.ts";
+import { SPEC_FINISH_LABEL, isAffirmative, isComplete, remainingText } from "../src/workshops/common.ts";
 import { DESIGN_SLOTS, DesignWorkshop, INTERFACE_COLORS, renderMockups, tokensFromChoices } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { lintSpecification } from "../src/workshops/specLinter.ts";
@@ -249,7 +249,7 @@ test("entretien : la consigne liste les cases restantes, relance la confirmation
 
   const sheet = workshop.files.readSheet(SPEC_SLOTS);
   for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
-  assert.match(remainingText(sheet, SPEC_SLOTS), /Sauvegarder la fiche du jeu/);
+  assert.match(remainingText(sheet, SPEC_SLOTS, SPEC_FINISH_LABEL), /Sauvegarder la fiche du jeu/);
 });
 
 test("entretien : un second message pendant un tour est refusé", async () => {
