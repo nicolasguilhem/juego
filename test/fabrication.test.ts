@@ -7,6 +7,7 @@ import { OpencodeAgent } from "../src/agent/opencode.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { Fabrication } from "../src/pipeline/fabrication.ts";
 import type { PlanStep } from "../src/pipeline/plan.ts";
+import type { ReviewContext, TestReviewer } from "../src/pipeline/testReviewer.ts";
 import { SandboxVerifier } from "../src/pipeline/verifier.ts";
 import { Git } from "../src/process/git.ts";
 import { CommandError, type CommandRunner, NodeCommandRunner, type RunOptions, type RunResult } from "../src/process/runner.ts";
@@ -35,7 +36,7 @@ const STEP_CORE: PlanStep = {
 };
 const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
 
-async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], wrap?: (inner: FakeSandboxRunner) => CommandRunner) {
+async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], reviewer?: TestReviewer, wrap?: (inner: FakeSandboxRunner) => CommandRunner) {
   const runner = new FakeSandboxRunner(scenario);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), "juego-projets-")), runner);
   const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
@@ -52,7 +53,7 @@ async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: 
     agent: new OpencodeAgent(sbx, config),
     verifier: new SandboxVerifier(sbx, project.sourceGit, 1000),
     guardian: new Guardian({ llm: fakeLlm(llmResponses) }),
-    testReviewer: { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [], outOfScope: [] }; } },
+    testReviewer: reviewer ?? { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [], outOfScope: [] }; } },
     sleep: async (ms) => { sleeps.push(ms); },
     uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
   });
@@ -161,6 +162,49 @@ test("aucun hook git ne s'exécute sur l'hôte", async () => {
   assert.equal(existsSync(marker), false);
 });
 
+test("étape 2a : un test désactivé est refusé ; la relecture reçoit l'API de lib/core puis les points précédents", async () => {
+  let call = 0;
+  const contexts: ReviewContext[] = [];
+  const reviewer: TestReviewer = {
+    review: async (_spec, _tests, context) => {
+      contexts.push(context ?? {});
+      return contexts.length === 1
+        ? { compliant: false, issues: ["cas 3 absent"], outOfScope: [] }
+        : { compliant: true, issues: [], outOfScope: [] };
+    },
+  };
+  const { fabrication, project } = await setup(
+    {
+      agent: ({ dir }) => {
+        call++;
+        write(dir, "lib/core/feedback.dart", `int f() => throw UnimplementedError(); // essai ${call}\n`);
+        write(dir, "test/core/feedback_test.dart", call === 1 ? "void main() { test('x', () {}, skip: true); }\n" : `void main() {} // essai ${call}\n`);
+      },
+      verify: () => verifyOutput({ test: 1 }),
+    },
+    undefined,
+    reviewer,
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+  assert.equal(call, 3, "essai 1 refusé (skip), essai 2 refusé par le relecteur, essai 3 accepté");
+  assert.equal(contexts.length, 2, "le relecteur n'est pas appelé quand un test est désactivé");
+  assert.deepEqual(contexts[0]!.previousIssues, []);
+  assert.deepEqual(contexts[1]!.previousIssues, ["cas 3 absent"]);
+  assert.ok(contexts[0]!.coreApi?.some((f) => f.path === "lib/core/feedback.dart"));
+  assert.ok(project.readMeta().completedSteps.includes("2a-tests-noyau"));
+});
+
+test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'annonce, skip interdit à l'étape 2a", async () => {
+  const { buildAgentsMd, initialPlan } = await import("../src/pipeline/plan.ts");
+  const md = buildAgentsMd({ gameName: "Jeu", dartPackage: "jeu", lockedPaths: [] });
+  assert.match(md, /SAUF si l'énoncé de l'étape dit que des tests rouges sont attendus/);
+  assert.doesNotMatch(md, /Corrige jusqu'à ce que ce soit vert/);
+  const step2a = initialPlan().find((s) => s.id === "2a-tests-noyau")!;
+  assert.match(step2a.prompt, /ÉCHOUENT forcément/);
+  assert.match(step2a.prompt, /skip/);
+});
+
 /** Fait échouer les `sbx create` demandés, comme le fait sbx quand la sandbox ne démarre pas. */
 class FlakyCreateRunner implements CommandRunner {
   creates = 0;
@@ -187,7 +231,7 @@ const AGENT_OK: Scenario = {
 
 test("erreur d'infrastructure : nouvelle tentative automatique, journalisée, sans consommer d'essai", async () => {
   let flaky!: FlakyCreateRunner;
-  const { fabrication, project, sleeps, events } = await setup(AGENT_OK, undefined, (r) => (flaky = new FlakyCreateRunner(r, 2)));
+  const { fabrication, project, sleeps, events } = await setup(AGENT_OK, undefined, undefined, (r) => (flaky = new FlakyCreateRunner(r, 2)));
   const outcome = await fabrication.runStep(STEP_TESTS);
   assert.equal(outcome.ok, true);
   if (outcome.ok) assert.equal(outcome.attempts, 1, "les pannes ne comptent pas comme des essais");
@@ -199,7 +243,7 @@ test("erreur d'infrastructure : nouvelle tentative automatique, journalisée, sa
 });
 
 test("erreur d'infrastructure persistante : limite atteinte, rapport complet pour l'adulte", async () => {
-  const { fabrication, project } = await setup(AGENT_OK, undefined, (r) => new FlakyCreateRunner(r, 99));
+  const { fabrication, project } = await setup(AGENT_OK, undefined, undefined, (r) => new FlakyCreateRunner(r, 99));
   const outcome = await fabrication.runPlan([STEP_TESTS]);
   assert.equal(outcome.ok, false);
   if (!outcome.ok) assert.match(outcome.report, /failed to run sandbox container/);

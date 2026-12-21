@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LlmTestReviewer, MAX_ISSUES, reviewFeedback } from "../src/pipeline/testReviewer.ts";
+import { LlmTestReviewer, MAX_ISSUES, MAX_NEW_ISSUES, REPEATED_PREFIX, reviewFeedback } from "../src/pipeline/testReviewer.ts";
 import { fakeLlm } from "./helpers/fakeLlm.ts";
 
 const tests = [{ path: "test/core/a_test.dart", content: "void main() {}" }];
@@ -64,4 +64,33 @@ test("relecteur : prompt indépendant du jeu, API de lib/core transmise, hors p�
 test("relecteur : sans réponse outOfScope, la liste est vide", async () => {
   const r = await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }])).review("spec", tests);
   assert.deepEqual(r.outOfScope, []);
+});
+
+test("relecteur cumulatif : points précédents transmis, nouveaux points plafonnés, répétés conservés", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const answer = { compliant: false, issues: ["nouveau 1", `${REPEATED_PREFIX} ancien A`, "nouveau 2", "nouveau 3", "nouveau 4", "nouveau 5"] };
+  const r = await new LlmTestReviewer(fakeLlm([answer], calls)).review("spec", tests, { previousIssues: ["ancien A", "ancien B"] });
+  const [system, user] = calls[0]!.messages.map((m) => JSON.stringify(m));
+  assert.match(user!, /<points_precedents>[\s\S]*ancien A[\s\S]*ancien B/);
+  assert.match(system!, /SUIVI/);
+  assert.equal(r.issues[0], `${REPEATED_PREFIX} ancien A`);
+  assert.equal(r.issues.length, 1 + MAX_NEW_ISSUES);
+  assert.equal(r.compliant, false);
+});
+
+test("relecteur : sans point précédent, pas de section de suivi et pas de plafond de nouveaux points", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const issues = ["a", "b", "c", "d", "e"];
+  const r = await new LlmTestReviewer(fakeLlm([{ compliant: false, issues }], calls)).review("spec", tests);
+  assert.doesNotMatch(JSON.stringify(calls[0]!.messages[1]), /points_precedents/);
+  assert.equal(r.issues.length, 5);
+});
+
+test("retour à l'agent : points répétés en premier, marqués, texte moins coupé", () => {
+  const long = "x".repeat(500);
+  const fb = reviewFeedback(["nouveau 1", `${REPEATED_PREFIX} ${long}`, "nouveau 2"]);
+  const lines = fb.split("\n").filter((l) => l.startsWith("- "));
+  assert.match(lines[0]!, /toujours pas corrigé/);
+  assert.ok(lines[0]!.includes("x".repeat(500)));
+  assert.equal(lines[1], "- nouveau 1");
 });
