@@ -48,3 +48,20 @@ test("retour à l'agent : 5 points au plus, lignes tronquées, reste annoncé sa
   assert.ok(fb.split("\n").every((l) => l.length < 340));
   assert.doesNotMatch(reviewFeedback(["cas 1"]), /autre\(s\)/);
 });
+
+test("relecteur : prompt indépendant du jeu, API de lib/core transmise, hors périmètre informatif", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const r = new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [], outOfScope: ["L'export PDF relève de l'interface."] }], calls));
+  const review = await r.review("Un logiciel de facturation", tests, { coreApi: [{ path: "lib/core/facture.dart", content: "class Facture {}" }] });
+  const [system, user] = calls[0]!.messages.map((m) => JSON.stringify(m));
+  assert.doesNotMatch(system!, /relance|appareil|joueur|cheval|capture|victoire|partie/i);
+  assert.match(system!, /outOfScope/);
+  assert.match(user!, /<noyau>[\s\S]*lib\/core\/facture\.dart[\s\S]*class Facture/);
+  assert.equal(review.compliant, true);
+  assert.deepEqual(review.outOfScope, ["L'export PDF relève de l'interface."]);
+});
+
+test("relecteur : sans réponse outOfScope, la liste est vide", async () => {
+  const r = await new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }])).review("spec", tests);
+  assert.deepEqual(r.outOfScope, []);
+});

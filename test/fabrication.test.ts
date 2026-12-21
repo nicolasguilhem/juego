@@ -52,7 +52,7 @@ async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: 
     agent: new OpencodeAgent(sbx, config),
     verifier: new SandboxVerifier(sbx, project.sourceGit, 1000),
     guardian: new Guardian({ llm: fakeLlm(llmResponses) }),
-    testReviewer: { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [] }; } },
+    testReviewer: { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [], outOfScope: [] }; } },
     sleep: async (ms) => { sleeps.push(ms); },
     uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
   });
