@@ -80,6 +80,8 @@ Un événement non accepté dans la phase courante est refusé explicitement, sa
 
 Chaque niveau pointe vers un couple fournisseur et modèle, et chaque fournisseur peut être différent. Un rôle peut changer de niveau par `llm.roleOverrides`. Les messages d'avancement de la fabrication ne passent par aucun LLM : ils viennent de gabarits de phrases (`src/progress/events.ts`).
 
+**Incohérences de la spécification (phase 1).** Quand le Contrôleur de conformité ou le recalcul des exemples signale une incohérence fonctionnelle accompagnée d'une question, la rédaction s'arrête : le brouillon est gardé (visible de l'adulte), les questions (relues par le Gardien, `entrants/clarifications.json`) sont posées à l'enfant une à la fois dans la discussion, sa réponse met à jour les cases liées, puis la rédaction repart du brouillon en n'appliquant que ces réponses. Au plus 2 tours par spécification, ensuite retour à la boucle automatique et au brouillon gardé pour un adulte. La phase reste `specInterview` : aucune transition nouvelle.
+
 ## Flux de fabrication (phase 5)
 
 ```mermaid

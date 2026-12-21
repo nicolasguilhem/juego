@@ -56,3 +56,4 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 - Le code parent protège contre un enfant curieux, pas contre un adulte malveillant sur la même machine : il n'y a pas de récupération en cas d'oubli (supprimer `~/.juego/parent.json` le réinitialise, avec accès au disque).
 - Pas d'application de bureau ni de paquet d'installation : juego se pilote dans le navigateur, lancé depuis le dépôt (lanceurs double-clic dans `lanceurs/`, non testés sur Windows ni macOS).
 - La page n'a été exercée automatiquement que dans jsdom (parcours de premier lancement, configuration, vérification, création de projet) ; un essai à la main dans un vrai navigateur reste à faire.
+- Les questions de clarification de la spécification (incohérences levées avec l'enfant) sont couvertes par des tests à LLM scripté ; leur formulation pour un enfant de 10 ans reste à valider avec de vrais enfants.
