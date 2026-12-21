@@ -33,7 +33,7 @@ export type StepOutcome =
 
 export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; report: string };
 
-type AttemptResult = { ok: true; commit: string } | { ok: false; feedback: string };
+type AttemptResult = { ok: true; commit: string } | { ok: false; feedback: string; fromReview?: true };
 
 const QUARANTINE = "quarantaine";
 
@@ -122,7 +122,11 @@ export class Fabrication {
         this.deps.bus.emitProgress({ type: "stepCompleted", stepId: step.id });
         return { ok: true, commit: result.commit, attempts: attempt };
       }
-      feedback = result.feedback;
+      // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
+      feedback =
+        !result.fromReview && this.previousReviewIssues.length > 0
+          ? `${result.feedback}\n\nPoints relevés par la relecture de conformité et toujours à corriger :\n${reviewFeedback(this.previousReviewIssues)}`
+          : result.feedback;
       reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
       this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
       this.deps.bus.emitProgress({
@@ -263,7 +267,7 @@ export class Fabrication {
           this.previousReviewIssues = review.issues;
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
           if (!review.compliant)
-            return { ok: false, feedback: reviewFeedback(review.issues) };
+            return { ok: false, feedback: reviewFeedback(review.issues), fromReview: true };
         }
       }
 

@@ -195,6 +195,33 @@ test("étape 2a : un test désactivé est refusé ; la relecture reçoit l'API d
   assert.ok(project.readMeta().completedSteps.includes("2a-tests-noyau"));
 });
 
+test("un rejet statique après une relecture refusée n'efface pas les points de relecture dans le prompt suivant", async () => {
+  let call = 0;
+  const prompts: string[] = [];
+  let reviews = 0;
+  const reviewer: TestReviewer = {
+    review: async () => (++reviews === 1 ? { compliant: false, issues: ["cas 3 absent"], outOfScope: [] } : { compliant: true, issues: [], outOfScope: [] }),
+  };
+  const { fabrication } = await setup(
+    {
+      agent: ({ dir, prompt }) => {
+        call++;
+        prompts.push(prompt);
+        write(dir, "lib/core/feedback.dart", `int f() => throw UnimplementedError(); // essai ${call}\n`);
+        write(dir, "test/core/feedback_test.dart", call === 2 ? "void main() { test('x', () {}, skip: true); }\n" : `void main() {} // essai ${call}\n`);
+      },
+      verify: () => verifyOutput({ test: 1 }),
+    },
+    undefined,
+    reviewer,
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+  assert.match(prompts[1]!, /cas 3 absent/);
+  assert.match(prompts[2]!, /skip|désactivé/i, "le rejet statique reste signalé");
+  assert.match(prompts[2]!, /cas 3 absent/, "le point de relecture est conservé");
+});
+
 test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'annonce, skip interdit à l'étape 2a", async () => {
   const { buildAgentsMd, initialPlan } = await import("../src/pipeline/plan.ts");
   const md = buildAgentsMd({ gameName: "Jeu", dartPackage: "jeu", lockedPaths: [] });
