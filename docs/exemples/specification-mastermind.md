@@ -71,7 +71,7 @@ C'est la partie la plus sensible du jeu : les **couleurs en double** doivent êt
 
 ### Tableau de cas de test calculés à la main
 
-Notation : R = orange, B = skyBlue, G = green, Y = yellow, O = blue, P = purple. Longueur 4 sauf mention contraire.
+Notation : R = orange, B = bleu ciel, G = vert, Y = jaune, O = bleu, P = pourpre. Longueur 4 sauf mention contraire.
 
 | # | Secret | Proposition | Bien placées | Mal placées |
 |---|---|---|---|---|
@@ -179,7 +179,7 @@ Chaque transition du tableau, les événements invalides dans chaque état, la v
 ## 7. Sécurité du mode deux joueurs
 
 - L'écran de saisie de la série est **remplacé** (et non empilé) par le passage d'appareil, pour que le bouton retour ne révèle jamais le code.
-- Le passage d'appareil n'affiche pas le secret, ni dans l'arbre de widgets, ni dans une infobulle ou un libellé d'accessibilité.
+- Le passage d'appareil n'affiche pas le secret, ni dans l'arborescence de l'interface, ni dans une infobulle ou un libellé d'accessibilité.
 - L'écran de devinette n'affiche jamais le secret avant la victoire ou la défaite. La partie le conserve car elle en a besoin pour calculer les retours, mais l'écran ne l'affiche pas dans cette phase.
 - Un test d'interface vérifie que le secret n'apparaît ni à l'écran ni dans l'arbre sémantique pendant la devinette.
 

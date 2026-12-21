@@ -2,7 +2,7 @@
 
 Ce document décrit uniquement l'architecture technique. Il est **indépendant de tout jeu** et sert de socle pour implémenter n'importe quel jeu du même type : 2D, hors ligne, tour par tour ou à événements simples, joueurs de 7 à 77 ans, sans sprites.
 
-Les règles et fonctionnalités d'un jeu précis vivent dans un fichier de spécification séparé (voir la section 15). Un agent de code doit suivre ce document tel quel ; toute déviation doit être signalée et justifiée. Le texte est en français, les identifiants de code sont en anglais.
+Les règles et fonctionnalités d'un jeu précis vivent dans un fichier de spécification séparé (voir la section 15). Un agent de code doit suivre ce document tel quel ; toute déviation doit être signalée et justifiée. Le texte est en français, les identifiants de code sont en anglais (choisis par l'agent de code : la spécification, elle, n'en contient pas).
 
 ## 1. Périmètre
 
@@ -64,7 +64,7 @@ test/
   architecture_test.dart
 ```
 
-Les fichiers de `core` sont nommés selon le domaine du jeu et décrits dans sa spécification.
+Les fichiers de `core` sont nommés par l'agent de code selon le domaine du jeu ; la spécification est purement fonctionnelle et ne contient aucun nom de fichier ni de type.
 
 **Règle de dépendance** : `ui` → `game` → `core`. Jamais l'inverse. `settings` est lu par `game` et `ui`.
 

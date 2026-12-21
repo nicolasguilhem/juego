@@ -124,11 +124,22 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
     const ruleChanges = chosen.filter((p) => p.kind === "rule");
     if (ruleChanges.length > 0) {
       const spec = readFileSync(project.specificationPath, "utf8");
-      const updated = await llm.chatJson("specWriter", [
-        { role: "system", content: "Intègre ces changements dans la spécification en gardant exactement sa structure. Mets à jour le tableau de cas de test et la machine à états si nécessaire. « Décisions ouvertes » reste « - Aucune ». Réponds en JSON : {\"markdown\": \"...\"}" },
-        { role: "user", content: `<specification>\n${spec}\n</specification>\n<changements>\n${ruleChanges.map((c) => `- ${c.change}`).join("\n")}\n</changements>` },
-      ], z.object({ markdown: z.string().min(200) }));
-      const issues = lintSpecification(updated.markdown).map((i) => i.detail);
+      const system = "Intègre ces changements dans la spécification en gardant ses sections. La spécification est purement fonctionnelle : aucun bloc de code, aucun chemin de fichier, aucun nom de type, de fonction ou de variable ; si la spécification actuelle en contient, réécris-les en français (règles, listes, tableaux). Mets à jour le tableau de cas de test et la machine à états si nécessaire. « Décisions ouvertes » reste « - Aucune ». Réponds en JSON : {\"markdown\": \"...\"}";
+      const schema = z.object({ markdown: z.string().min(200) });
+      const base = [
+        { role: "system" as const, content: system },
+        { role: "user" as const, content: `<specification>\n${spec}\n</specification>\n<changements>\n${ruleChanges.map((c) => `- ${c.change}`).join("\n")}\n</changements>` },
+      ];
+      let updated = await llm.chatJson("specWriter", base, schema);
+      let issues = lintSpecification(updated.markdown).map((i) => i.detail);
+      for (let retry = 0; retry < 2 && issues.length > 0; retry++) {
+        updated = await llm.chatJson("specWriter", [
+          ...base,
+          { role: "assistant" as const, content: JSON.stringify({ markdown: updated.markdown }) },
+          { role: "user" as const, content: `Le contrôle automatique refuse cette version. Corrige tout et renvoie la spécification complète :\n${issues.map((i) => `- ${i}`).join("\n")}` },
+        ], schema);
+        issues = lintSpecification(updated.markdown).map((i) => i.detail);
+      }
       if (issues.length > 0) return { ok: false, issues };
       archiveInput(project, project.specificationPath, "specification");
       writeFileSync(project.specificationPath, updated.markdown);

@@ -332,3 +332,11 @@ test("linter : la spécification doit être purement fonctionnelle (blocs de cod
   const withPath = lintSpecification(base.replace("## 9. Hors", "Les fichiers sont dans lib/core/code.dart.\n\n## 9. Hors")).map((i) => i.code);
   assert.ok(withPath.includes("technicalDetail"));
 });
+
+test("linter : le français courant n'est pas un détail technique, et tous les noms de code sont listés d'un coup", () => {
+  const base = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  assert.deepEqual(lintSpecification(`${base}\n## 11. Notes\n\nLe score final dépend du niveau. Chaque joueur(s) : voir plus haut ;\n`), []);
+  const bad = lintSpecification(`${base}\n## 11. Notes\n\nVoir lib/core/a.dart et computeScore(x) : entier, puis skyBlue.\n\n| Couleur |\n|---|\n| skyBlue |\n`).filter((i) => i.code === "technicalDetail");
+  assert.equal(bad.length, 1);
+  for (const name of ["lib/core/a.dart", "computeScore(x) :", "skyBlue"]) assert.ok(bad[0]?.detail.includes(name), name);
+});
