@@ -37,6 +37,15 @@ type AttemptResult = { ok: true; commit: string } | { ok: false; feedback: strin
 
 const QUARANTINE = "quarantaine";
 
+/** Fichiers hors lib/ et test/ que les outils Flutter réécrivent seuls (en plus du dossier de la plateforme hôte). */
+export const GENERATED_ARTIFACTS = ["pubspec.lock", "analysis_options.yaml"];
+
+/** Script qui ramène chaque chemin à son état de la révision de base (ou le supprime s'il n'y existait pas). */
+export function restoreGeneratedScript(base: string, paths: string[]): string {
+  const quoted = paths.map((p) => `'${p.replace(/'/g, "")}'`).join(" ");
+  return `# juego-restore\nfor p in ${quoted}; do if git cat-file -e "${base}:$p" 2>/dev/null; then git checkout -q "${base}" -- "$p" && git clean -fdq -- "$p"; else rm -rf -- "$p"; fi; done`;
+}
+
 /**
  * Orchestration d'une itération de fabrication. Pour chaque étape du plan :
  * sandbox agent jetable → commits récupérés en quarantaine → contrôles
@@ -189,6 +198,9 @@ export class Fabrication {
         durationMs: run.durationMs,
       });
       if (run.timedOut) return { ok: false, feedback: "L'agent a dépassé le temps maximal. Découpe le travail et va à l'essentiel." };
+
+      // 1b. Les artefacts réécrits par `flutter pub get` ne viennent pas d'un choix de l'agent : retour à l'état de base.
+      await sbx.bash(agentBox, restoreGeneratedScript(base, [...GENERATED_ARTIFACTS, meta.hostPlatform]));
 
       // 2. Commit dans la sandbox puis récupération en quarantaine.
       await sbx.bash(
