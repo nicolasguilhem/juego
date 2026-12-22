@@ -425,4 +425,25 @@ test("suggestions : le libellé du bouton de fin est retiré, les autres restent
   assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder le style", "Je change la couleur"]), ["Je change la couleur"]);
   assert.deepEqual(withoutFinishLabels(["vérifier et sauvegarder le STYLE", SPEC_FINISH_LABEL.toUpperCase(), "Oui"]), ["Oui"]);
   assert.deepEqual(withoutFinishLabels([DESIGN_FINISH_LABEL]), []);
+  assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder", "Vérifier et sauvegarder la fiche", "Oui, c'est ça"]), ["Oui, c'est ça"]);
+});
+
+test("suggestions : aucune quand la fiche est complète (fiche du jeu et style)", async () => {
+  for (const kind of ["spec", "design"] as const) {
+    const project = await newProject();
+    const llm = fakeLlm([
+      { decision: "accept" },
+      { reply: "Super ! Ta fiche est complète et prête.", quickReplies: ["Vérifier et sauvegarder", "Autre chose"], slotUpdates: [] },
+      { decision: "accept" },
+    ]);
+    const guardian = new Guardian({ llm });
+    const workshop = kind === "spec" ? new SpecWorkshop({ project, llm, guardian, exampleSpecPath: SPEC }) : new DesignWorkshop({ project, llm, guardian });
+    const slots = kind === "spec" ? SPEC_SLOTS : DESIGN_SLOTS;
+    const sheet = workshop.files.readSheet(slots);
+    for (const s of slots) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+    workshop.files.writeSheet(sheet);
+    const turn = await workshop.message("c'est bon");
+    assert.equal(turn.complete, true);
+    assert.deepEqual(turn.quickReplies, [], kind);
+  }
 });

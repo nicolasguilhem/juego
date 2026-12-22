@@ -52,8 +52,12 @@ const foldLabel = (t: string) => t.trim().toLowerCase().normalize("NFD").replace
 
 /** Retire des suggestions celles qui répètent le bouton de fin : il est déjà affiché sous la zone de saisie. */
 export function withoutFinishLabels(replies: string[]): string[] {
-  const labels = new Set([SPEC_FINISH_LABEL, DESIGN_FINISH_LABEL].map(foldLabel));
-  return replies.filter((r) => !labels.has(foldLabel(r)));
+  const labels = [SPEC_FINISH_LABEL, DESIGN_FINISH_LABEL].map(foldLabel);
+  // Variantes tolérées : libellé tronqué (« Vérifier et sauvegarder ») ou prolongé (« … la fiche »).
+  return replies.filter((r) => {
+    const f = foldLabel(r);
+    return !(f.length >= 10 && labels.some((l) => l.startsWith(f) || f.startsWith("verifier et sauvegarder")));
+  });
 }
 
 export function remainingText(sheet: Sheet, slots: SlotDefinition[], finishLabel: string): string {
@@ -249,7 +253,8 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
   const outboundVerdict = await ctx.guardian.check(`${turn.reply}\n${turn.quickReplies.join("\n")}`, "factoryOutput");
   const outbound: Verdict = outboundVerdict.category === "outOfScope" && outboundVerdict.decision !== "unavailable" ? { ...outboundVerdict, decision: "accept" } : outboundVerdict;
   const reply = outbound.decision === "accept" ? turn.reply : "Hmm, je reformule ma question : qu'est-ce qui rendrait ton jeu vraiment amusant ?";
-  const quickReplies = outbound.decision === "accept" ? withoutFinishLabels(turn.quickReplies) : [];
+  // Fiche complète : le seul geste utile est le bouton de fin, aucune suggestion.
+  const quickReplies = outbound.decision === "accept" && !isComplete(sheet, ctx.slots) ? withoutFinishLabels(turn.quickReplies) : [];
 
   ctx.files.writeSheet(sheet);
   ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply, quickReplies });
