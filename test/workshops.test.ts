@@ -691,3 +691,288 @@ test("clarification : le bouton de fin republie la question ouverte dans la disc
   workshop.repostOpenClarification();
   assert.equal(workshop.files.readHistory(0).filter((e) => e.text === "Si égalité, qui gagne ?").length, 2, "pas de doublon consécutif");
 });
+
+const GOOD_SPEC = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+const EXAMPLES_OK = { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] };
+const ACCEPT = { decision: "accept" };
+const TIE = { issue: "Égalité ?", question: "Si égalité, qui gagne ?", answers: ["Personne", "On rejoue"], slots: ["win"] };
+const ROUNDS = { issue: "Durée ?", question: "Combien de manches ?", answers: ["Une", "Trois"], slots: ["goal"] };
+const asks = (...issues: unknown[]) => ({ compliant: false, issues });
+const childTurn = (slotUpdates: unknown[] = []) => [ACCEPT, { reply: "Merci !", quickReplies: [], slotUpdates, answeredClarification: true }, ACCEPT];
+const promptsWith = (calls: Array<{ messages: unknown[] }>, marker: string) =>
+  calls.map((c) => (c.messages as Array<{ content: string }>).map((m) => m.content).join("\n")).filter((m) => m.includes(marker));
+const WRITER = "Tu es le Rédacteur de spécifications";
+const CONTROLLER = "Tu es le Contrôleur de conformité";
+
+async function decidingWorkshop(script: unknown[]) {
+  const project = await newProject();
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm(script, calls);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+  return { project, workshop, calls };
+}
+
+test("décisions : celles des séries précédentes restent connues du Rédacteur et du Contrôleur", async () => {
+  const { workshop, calls } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(ROUNDS), ACCEPT,
+    ...childTurn(),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, { compliant: true, issues: [] }, ACCEPT,
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  assert.doesNotMatch(calls.map((c) => JSON.stringify(c.messages)).join(), /decisions_de_l_enfant/, "aucune décision : prompts inchangés");
+  await workshop.message("On rejoue");
+  await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  assert.deepEqual(workshop.readClarifications()!.items.map((i) => i.question), [ROUNDS.question]);
+  await workshop.message("Trois");
+  const done = await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  assert.equal(done.ok, true);
+  for (const marker of [WRITER, CONTROLLER]) {
+    const last = promptsWith(calls, marker).at(-1)!;
+    assert.match(last, /<decisions_de_l_enfant>[\s\S]*"reponse":"On rejoue"[\s\S]*"reponse":"Trois"/, marker);
+  }
+  assert.doesNotMatch(promptsWith(calls, "Tu recalcules").at(-1)!, /decisions_de_l_enfant/, "le recalcul reste indépendant");
+  assert.deepEqual(workshop.readDecisions().map((d) => [d.answer, d.round, d.toReview]), [["On rejoue", 1, false], ["Trois", 2, false]], "conservées après la réussite");
+});
+
+test("décisions : une réponse survit à un échec du linter à la première tentative", async () => {
+  const { workshop, calls } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+    { markdown: MASTERMIND }, // refusée par le linter
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, { compliant: true, issues: [] }, ACCEPT,
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("On rejoue");
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  const prompts = promptsWith(calls, WRITER);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[2]!, /openDecisions/);
+  assert.match(prompts[2]!, /"reponse":"On rejoue"/);
+});
+
+test("décisions : une question identique n'est pas reposée, le Rédacteur reçoit la réponse connue", async () => {
+  const { workshop, calls } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks({ ...TIE, question: "Si  égalité, QUI gagne ?" }),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, { compliant: true, issues: [] }, ACCEPT,
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("On rejoue");
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  assert.match(promptsWith(calls, WRITER).at(-1)!, /L'enfant a déjà répondu à la question « Si égalité, qui gagne \? » : « On rejoue »/);
+});
+
+test("décisions : une spec qui contredit une décision est corrigée sans réinterroger l'enfant", async () => {
+  const { workshop, calls } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks({ issue: "La spec dit que personne ne gagne.", contradictsDecision: true }),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, { compliant: true, issues: [] }, ACCEPT,
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("On rejoue");
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  assert.match(promptsWith(calls, WRITER).at(-1)!, /La spec dit que personne ne gagne/);
+  assert.equal(promptsWith(calls, "Pour chaque problème de règle du jeu listé").length, 0);
+});
+
+test("décisions : une décision à revoir n'est plus imposée et sa question peut être reposée", async () => {
+  const { workshop, calls } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE), ACCEPT,
+    ...childTurn(),
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("On rejoue");
+  workshop.reopenSlotsFor("win");
+  assert.equal(workshop.readDecisions()[0]!.toReview, true);
+  const again = await workshop.draft(undefined, undefined, { askChild: true });
+  assert.ok(!again.ok && again.clarifications?.length === 1);
+  assert.match(promptsWith(calls, WRITER).at(-1)!, /<anciennes_decisions_a_revoir>[\s\S]*On rejoue/);
+  assert.doesNotMatch(promptsWith(calls, CONTROLLER).at(-1)!, /On rejoue/);
+  await workshop.message("Personne");
+  assert.deepEqual(workshop.readDecisions().map((d) => [d.answer, d.toReview]), [["Personne", false]], "la nouvelle réponse remplace l'ancienne");
+});
+
+test("décisions : changer une case hors clarification met sa décision à revoir", async () => {
+  const { workshop } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE, ROUNDS), ACCEPT, ACCEPT,
+    ...childTurn(), ...childTurn(),
+    ...childTurn([{ slot: "win", value: "à égalité, les deux gagnent", status: "confirmed" }]),
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("On rejoue");
+  await workshop.message("Trois");
+  assert.deepEqual(workshop.readDecisions().map((d) => d.toReview), [false, false]);
+  await workshop.message("À égalité, les deux gagnent");
+  assert.deepEqual(workshop.readDecisions().map((d) => d.toReview), [true, false]);
+  const issues = workshop.clarifiedSeed()!.issues;
+  assert.match(issues[0]!, /applique la fiche/);
+  assert.doesNotMatch(issues[0]!, /On rejoue/);
+  assert.match(issues[1]!, /« Trois »/);
+});
+
+test("décisions : un refus à la porte 1 garde l'historique, seules les cases rouvertes sont à revoir", async () => {
+  const { Factory } = await import("../src/factory.ts");
+  const { TEST_CONFIG } = await import("./helpers/fakeLlm.ts");
+  for (const [reason, expected] of [["win", [true, false]], ["other", [false, false]]] as const) {
+    const { project, workshop } = await decidingWorkshop([
+      { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE, ROUNDS), ACCEPT, ACCEPT,
+      ...childTurn(), ...childTurn(),
+    ]);
+    await workshop.draft(undefined, undefined, { askChild: true });
+    await workshop.message("On rejoue");
+    await workshop.message("Trois");
+    project.setState({ ...project.readMeta().state, phase: "specGate" });
+    const factory = new Factory({ ...TEST_CONFIG, projectsDir: join(project.root, "..") }, new NodeCommandRunner(), { env: { TEST_KEY: "k" } });
+    await factory.specGate(project.readMeta().slug, { approved: false, reason, adultPresent: false });
+    assert.equal(project.readMeta().state.phase, "specInterview");
+    assert.equal(workshop.readClarifications(), undefined);
+    assert.deepEqual(workshop.readDecisions().map((d) => d.toReview), expected, reason);
+  }
+});
+
+const COMPLIANT = [{ compliant: true, issues: [] }, ACCEPT];
+const answers = (workshop: SpecWorkshop) => workshop.readDecisions().map((d) => [d.answer, d.toReview]);
+/** Première série : la question est posée, l'enfant répond. */
+async function decided(issue: unknown, answer: string, after: unknown[], slotUpdates: unknown[] = []) {
+  const ctx = await decidingWorkshop([{ markdown: GOOD_SPEC }, EXAMPLES_OK, asks(issue), ACCEPT, ...childTurn(slotUpdates), ...after]);
+  await ctx.workshop.draft(undefined, undefined, { askChild: true });
+  await ctx.workshop.message(answer);
+  return ctx;
+}
+
+test("décisions : deux réponses contradictoires, la plus récente l'emporte pour le Rédacteur et le Contrôleur", async () => {
+  const reworded = { ...TIE, question: "Que se passe-t-il à égalité ?" };
+  const { workshop, calls } = await decided(TIE, "On rejoue", [
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(reworded), ACCEPT,
+    ...childTurn([{ slot: "win", value: "à égalité, personne ne gagne", status: "confirmed" }]),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, ...COMPLIANT,
+  ]);
+  await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  await workshop.message("Personne");
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  for (const marker of [WRITER, CONTROLLER]) {
+    const last = promptsWith(calls, marker).at(-1)!;
+    assert.match(last, /si deux se contredisent, seule la plus récente compte/, marker);
+    assert.match(last, /"reponse":"On rejoue"[\s\S]*"reponse":"Personne"/, marker);
+  }
+});
+
+test("décisions : une case reformulée ou seulement proposée ne révoque pas la réponse", async () => {
+  const win = (value: string, status: string) => childTurn([{ slot: "win", value, status }]);
+  const { workshop } = await decided(TIE, "On rejoue", [
+    ...win("A égalité on rejoue", "confirmed"),
+    ...win("à égalité, les deux gagnent", "proposed"),
+    ...win("à égalité, les deux gagnent", "confirmed"),
+  ], [{ slot: "win", value: "À égalité, on rejoue.", status: "confirmed" }]);
+  await workshop.message("merci");
+  assert.deepEqual(answers(workshop), [["On rejoue", false]], "ponctuation, casse et accents ignorés");
+  await workshop.message("et si les deux gagnaient");
+  assert.deepEqual(answers(workshop), [["On rejoue", false]], "pas encore confirmé");
+  await workshop.message("les deux gagnent");
+  assert.deepEqual(answers(workshop), [["On rejoue", true]]);
+});
+
+test("décisions : une réponse révoquée n'est pas rejouée par les remarques gardées", async () => {
+  const { workshop } = await decided(TIE, "On rejoue", [
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks(TIE, ROUNDS), ACCEPT,
+    ...childTurn(),
+    ...childTurn([{ slot: "win", value: "à égalité, les deux gagnent", status: "confirmed" }]),
+  ]);
+  await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  assert.deepEqual(workshop.readClarifications()!.otherIssues, ["[conformité] Égalité ?"]);
+  await workshop.message("Trois");
+  await workshop.message("les deux gagnent");
+  assert.doesNotMatch(workshop.clarifiedSeed()!.issues.join("\n"), /On rejoue/);
+  assert.doesNotMatch(workshop.rejectedDraft()!.issues.join("\n"), /On rejoue/);
+});
+
+test("décisions : la réponse sur un exemple ne s'applique pas à un autre exemple de même numéro", async () => {
+  const wrong = { examples: [{ id: "2", expectedInSpec: "gagné", recomputed: "perdu", matches: false }] };
+  const other = GOOD_SPEC.replace("| 2 | R G B Y | Y B G R |", "| 2 | R R G G | B B Y Y |");
+  assert.notEqual(other, GOOD_SPEC);
+  const { workshop } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, wrong, ACCEPT, ...childTurn(),
+    { markdown: other }, wrong, ACCEPT,
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("gagné");
+  assert.match(workshop.readDecisions()[0]!.question, /Secret : R G B Y ; Proposition : Y B G R/);
+  const second = await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  assert.ok(!second.ok && second.clarifications?.length === 1, "l'autre exemple est posé à l'enfant");
+});
+
+test("décisions : un exemple introuvable dans le tableau n'entre pas dans l'historique", async () => {
+  const { workshop } = await decidingWorkshop([
+    { markdown: GOOD_SPEC }, { examples: [{ id: "99", expectedInSpec: "gagné", recomputed: "perdu", matches: false }] }, ACCEPT, ...childTurn(),
+  ]);
+  await workshop.draft(undefined, undefined, { askChild: true });
+  await workshop.message("gagné");
+  assert.deepEqual(workshop.readDecisions(), []);
+  assert.match(workshop.clarifiedSeed()!.issues[0]!, /« gagné »/, "la réponse corrige quand même le brouillon");
+});
+
+test("décisions : sans case précise ou sur un exemple, un changement de règle les met à revoir", async () => {
+  const change = childTurn([{ slot: "win", value: "à égalité, les deux gagnent", status: "confirmed" }]);
+  for (const slots of [[], ["examples"]]) {
+    const { workshop } = await decided({ ...TIE, slots }, "On rejoue", change);
+    await workshop.message("les deux gagnent");
+    assert.deepEqual(answers(workshop), [["On rejoue", true]], JSON.stringify(slots));
+    const reopened = await decided({ ...TIE, slots }, "On rejoue", []);
+    reopened.workshop.reopenSlotsFor("win");
+    assert.deepEqual(answers(reopened.workshop), [["On rejoue", true]], `porte 1 ${JSON.stringify(slots)}`);
+  }
+});
+
+test("décisions : une remarque aux champs null est acceptée", async () => {
+  const { workshop, calls } = await decided(TIE, "On rejoue", [
+    { markdown: GOOD_SPEC }, EXAMPLES_OK,
+    asks({ issue: "Contredit la décision.", situation: null, unclear: null, ask: null, question: null, answers: null, slots: null, contradictsDecision: true }),
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, ...COMPLIANT,
+  ]);
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  assert.equal(promptsWith(calls, CONTROLLER).length, 3, "aucune relance de format");
+});
+
+test("décisions : le périmètre l'emporte sur une réponse qui en sort", async () => {
+  const { workshop, calls } = await decided(TIE, "On rejoue et on met une musique", [{ markdown: GOOD_SPEC }, EXAMPLES_OK, ...COMPLIANT]);
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true);
+  for (const marker of [WRITER, CONTROLLER]) assert.match(promptsWith(calls, marker).at(-1)!, /Le périmètre de l'architecture l'emporte toujours sur une décision/, marker);
+});
+
+test("décisions : les réponses proposées sont transmises avec la réponse", async () => {
+  const { workshop, calls } = await decided(TIE, "la deuxième", [{ markdown: GOOD_SPEC }, EXAMPLES_OK, ...COMPLIANT]);
+  await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true });
+  for (const marker of [WRITER, CONTROLLER]) assert.match(promptsWith(calls, marker).at(-1)!, /"choix":\["Personne","On rejoue"\],"reponse":"la deuxième"/, marker);
+  assert.match(promptsWith(calls, WRITER).at(-1)!, /« la deuxième » \(réponses proposées : « Personne », « On rejoue »\)/);
+});
+
+test("décisions : le second appel connaît les décisions et peut dire qu'un point est déjà tranché", async () => {
+  const { workshop, calls } = await decided(TIE, "On rejoue", [
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, asks("La spec dit que personne ne gagne."),
+    { issues: [{ issue: "La spec dit que personne ne gagne.", question: "Qui gagne à égalité ?", contradictsDecision: true }] },
+    { markdown: GOOD_SPEC }, EXAMPLES_OK, ...COMPLIANT,
+  ]);
+  assert.equal((await workshop.draft(undefined, workshop.clarifiedSeed(), { askChild: true })).ok, true, "l'enfant n'est pas réinterrogé");
+  assert.match(promptsWith(calls, "Pour chaque problème de règle du jeu listé").at(-1)!, /<decisions_de_l_enfant>[\s\S]*"reponse":"On rejoue"/);
+});
+
+test("décisions : une case rouverte à la porte 1 puis confirmée telle quelle rend sa décision valide", async () => {
+  const { workshop } = await decided({ ...TIE, slots: ["turn"] }, "On rejoue", [
+    ...childTurn([{ slot: "turn", value: "Ok.", status: "confirmed" }]),
+    ...childTurn([{ slot: "examples", value: "un autre exemple", status: "confirmed" }]),
+  ]);
+  workshop.reopenSlotsFor("rules");
+  assert.deepEqual(answers(workshop), [["On rejoue", true]]);
+  await workshop.message("on garde");
+  await workshop.message("je change un exemple");
+  assert.deepEqual(answers(workshop), [["On rejoue", false]]);
+});
