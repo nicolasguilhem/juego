@@ -374,7 +374,8 @@ test("rédaction : une incohérence de fond est posée à l'enfant, sa réponse 
   assert.ok(workshop.rejectedDraft(), "le brouillon est gardé pour l'adulte");
 
   const turn = await workshop.message("On rejoue");
-  assert.equal(turn.clarificationsDone, true);
+  assert.match(turn.reply, /Touche à nouveau sur « Vérifier et sauvegarder la fiche du jeu »/);
+  assert.deepEqual(turn.quickReplies, []);
   assert.equal(workshop.hasOpenClarification(), false);
   assert.equal(turn.sheet.slots.win!.status, "confirmed");
   assert.equal(turn.sheet.slots.win!.value, "égalité : on rejoue");
@@ -412,30 +413,58 @@ test("rédaction : les suggestions de la question de clarification suivante sont
   const first = await workshop.draft(undefined, undefined, { askChild: true });
   assert.ok(!first.ok && first.clarifications?.length === 2);
   const turn = await workshop.message("On rejoue");
-  assert.equal(turn.clarificationsDone, undefined);
+  assert.doesNotMatch(turn.reply, /Touche à nouveau/);
   assert.deepEqual(turn.quickReplies, ["Une", "Trois"]);
 });
 
-test("rédaction : après deux tours de clarification, retour à la boucle automatique", async () => {
+test("rédaction : pas de plafond de tours ni de questions, la question a trois temps", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const bad = { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] };
+  const llm = fakeLlm([
+    { markdown: good }, bad, { decision: "accept" },
+    { markdown: good }, bad, { decision: "accept" },
+    { markdown: good }, bad, { decision: "accept" },
+  ]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  for (let i = 0; i < 3; i++) {
+    const r = await workshop.draft(1, undefined, { askChild: true });
+    assert.ok(!r.ok && r.clarifications, `tour ${i + 1}`);
+  }
+  const q = workshop.readClarifications()!.items[0]!.question;
+  assert.match(q, /ta fiche dit que le résultat est « a »[\s\S]*je trouve « b »[\s\S]*Dans cette situation, que doit-il se passer/);
+});
+
+test("rédaction : la soupape de tours referme la boucle de clarification", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const bad = { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] };
+  const script: unknown[] = [];
+  for (let i = 0; i < 11; i++) script.push({ markdown: good }, bad, { decision: "accept" });
+  const llm = fakeLlm(script as never);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  for (let i = 0; i < 10; i++) {
+    const r = await workshop.draft(1, undefined, { askChild: true });
+    assert.ok(!r.ok && r.clarifications, `tour ${i + 1}`);
+  }
+  const last = await workshop.draft(1, undefined, { askChild: true });
+  assert.ok(!last.ok && !last.clarifications && last.kept);
+});
+
+test("rédaction : une remarque sans question reçoit une question en trois temps par un second appel", async () => {
   const project = await newProject();
   const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
   const llm = fakeLlm([
     { markdown: good },
-    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: false, issues: ["La fin de partie est floue."] },
+    { issues: [{ issue: "La fin de partie est floue.", situation: "Tous les pions sont posés.", unclear: "Je ne sais pas si la partie continue.", ask: "Que se passe-t-il alors ?", answers: ["Elle s'arrête", "Elle continue"], slots: ["win"] }] },
     { decision: "accept" },
-    { markdown: good },
-    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
-    { decision: "accept" },
-    { markdown: good },
-    { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] },
   ]);
   const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
-  const one = await workshop.draft(1, undefined, { askChild: true });
-  assert.ok(!one.ok && one.clarifications);
-  const two = await workshop.draft(1, undefined, { askChild: true });
-  assert.ok(!two.ok && two.clarifications);
-  const three = await workshop.draft(1, undefined, { askChild: true });
-  assert.ok(!three.ok && !three.clarifications, "plus de question au troisième tour");
+  const r = await workshop.draft(undefined, undefined, { askChild: true });
+  assert.ok(!r.ok && r.clarifications?.length === 1);
+  assert.equal(workshop.readClarifications()!.items[0]!.question, "Tous les pions sont posés. Je ne sais pas si la partie continue. Que se passe-t-il alors ?");
 });
 
 test("fiche de style : libellés français pour les choix fermés", () => {
@@ -649,7 +678,7 @@ test("clarification : la dernière réponse ne renvoie ni au bouton ni à une qu
   ]);
   await workshop.message("On rejoue");
   const turn = await workshop.message("Trois");
-  assert.equal(turn.reply, "C'est réglé, je réécris ta fiche maintenant.");
+  assert.equal(turn.reply, "Merci, tout est clair maintenant ! Touche à nouveau sur « Vérifier et sauvegarder la fiche du jeu » pour que j'écrive ta fiche.");
   assert.equal(workshop.files.readHistory(0).at(-1)!.text, turn.reply);
 });
 
