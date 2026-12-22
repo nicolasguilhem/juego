@@ -55,7 +55,8 @@ const FINISH_STEM = "Vérifier et sauvegarder";
 
 /** Vrai si le texte renvoie au bouton de fin (casse et accents ignorés). */
 export function mentionsFinishButton(text: string): boolean {
-  return foldLabel(text).includes(foldLabel(FINISH_STEM));
+  const folded = foldLabel(text);
+  return folded.includes(foldLabel(FINISH_STEM)) || /\b(bouton|terminer)\b/.test(folded);
 }
 
 /** Retire des suggestions celles qui répètent le bouton de fin : il est déjà affiché sous la zone de saisie. */
@@ -114,7 +115,7 @@ export const turnSchema = z.object({
   /** Demande hors périmètre ou différée (sons, indices, en ligne…) à ranger dans la boîte à idées. */
   ideaForLater: z.string().nullable().optional(),
   /** Renseigné seulement pendant une question de clarification : faux si l'enfant ne répond pas à la question. */
-  answeredClarification: z.boolean().optional(),
+  answeredClarification: z.boolean().nullish(),
 });
 
 export function emptySheet(slots: SlotDefinition[]): Sheet {
@@ -282,7 +283,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
 
   ctx.files.writeSheet(sheet);
   ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply, quickReplies });
-  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }), ...(turn.answeredClarification === undefined ? {} : { answeredClarification: turn.answeredClarification }) };
+  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }), ...(turn.answeredClarification == null ? {} : { answeredClarification: turn.answeredClarification }) };
 }
 
 export function addIdeaForLater(project: Project, idea: string): void {

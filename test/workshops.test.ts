@@ -520,7 +520,7 @@ test("clarification : un message qui ne répond pas laisse la question ouverte e
     { reply: "Une égalité, c'est quand les deux joueurs ont le même score.", quickReplies: [], slotUpdates: [{ slot: "win", value: "modifié à tort", status: "confirmed" }], answeredClarification: false },
     { decision: "accept" },
   ]);
-  const turn = await workshop.message("tu as encore une question ?");
+  const turn = await workshop.message("c'est quoi une égalité");
   assert.equal(turn.reply, "Une égalité, c'est quand les deux joueurs ont le même score. Si égalité, qui gagne ?");
   assert.deepEqual(turn.quickReplies, ["Personne", "On rejoue"]);
   assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
@@ -533,10 +533,99 @@ test("clarification : sans answeredClarification explicite, le message n'est pas
     { decision: "accept" },
     { reply: "Pose-moi ta question !", quickReplies: [], slotUpdates: [] },
     { decision: "accept" },
+    { answered: false },
   ]);
   const turn = await workshop.message("c'est quoi une égalité");
   assert.match(turn.reply, /Si égalité, qui gagne \?$/);
   assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
+});
+
+test("clarification : une réponse proposée est reconnue même si le LLM oublie answeredClarification", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Super, merci !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("on rejoue");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "on rejoue");
+  assert.match(turn.reply, /Combien de manches \?$/);
+});
+
+test("clarification : flag absent et réponse libre, un appel dédié tranche", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+    { answered: true },
+  ]);
+  await workshop.message("le premier à jouer gagne");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "le premier à jouer gagne");
+});
+
+test("clarification : une réponse hésitante avec « ? » est reconnue", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci !", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("On rejoue ?");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "On rejoue ?");
+  assert.match(turn.reply, /Combien de manches \?$/);
+});
+
+test("clarification : une question avec « ? » est refusée sans reprendre l'accusé du LLM", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci, c'est noté !", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+    { answered: false },
+  ]);
+  const turn = await workshop.message("c'est quoi une égalité ?");
+  assert.equal(turn.reply, "Si égalité, qui gagne ?");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
+});
+
+test("clarification : juge en panne, aucun refus compté et indice donné", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Hum.", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+    { not: "valide" },
+    { not: "valide" },
+    { not: "valide" },
+    { not: "valide" },
+  ]);
+  const turn = await workshop.message("le premier à jouer gagne");
+  assert.match(turn.reply, /Touche une des réponses proposées/);
+  assert.equal(workshop.readClarifications()!.items[0]!.refusals, undefined);
+});
+
+test("clarification : une réponse proposée l'emporte sur answeredClarification: false", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Hum.", quickReplies: [], slotUpdates: [], answeredClarification: false },
+    { decision: "accept" },
+  ]);
+  await workshop.message("Personne");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "Personne");
+});
+
+test("entretien : answeredClarification null est accepté, et « bouton » est détecté", async () => {
+  const { mentionsFinishButton } = await import("../src/workshops/common.ts");
+  assert.equal(mentionsFinishButton("Appuie sur le bouton en bas !"), true);
+  assert.equal(mentionsFinishButton("Combien de manches ?"), false);
+  const { turnSchema } = await import("../src/workshops/common.ts");
+  assert.equal(turnSchema.parse({ reply: "Salut", answeredClarification: null }).reply, "Salut");
+});
+
+test("clarification : après deux messages non reconnus, l'enfant est invité à toucher une réponse", async () => {
+  const miss = [{ decision: "accept" }, { reply: "Hum.", quickReplies: [], slotUpdates: [], answeredClarification: false }, { decision: "accept" }];
+  const workshop = await clarifiedWorkshop([...miss, ...miss]);
+  const one = await workshop.message("bof");
+  assert.doesNotMatch(one.reply, /Touche une des réponses/);
+  const two = await workshop.message("bof bof");
+  assert.match(two.reply, /Touche une des réponses proposées/);
+  assert.equal(workshop.readClarifications()!.items[0]!.refusals, 2);
 });
 
 test("clarification : une question reformulée par le LLM n'est pas doublée", async () => {
