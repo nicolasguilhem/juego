@@ -85,6 +85,11 @@ const conformityIssueSchema = z.union([
   z.string(),
   z.object({
     issue: z.string(),
+    /** Question en trois temps : la situation, ce qui n'est pas clair, la demande. */
+    situation: z.string().optional(),
+    unclear: z.string().optional(),
+    ask: z.string().optional(),
+    /** Ancienne forme : une question libre (repli si les trois temps manquent). */
     question: z.string().optional(),
     answers: z.array(z.string()).transform((a) => a.slice(0, 4)).optional(),
     slots: z.array(z.string()).optional(),
@@ -92,9 +97,14 @@ const conformityIssueSchema = z.union([
 ]);
 const conformitySchema = z.object({ compliant: z.boolean(), issues: z.array(conformityIssueSchema) });
 
-/** Au plus ce nombre de questions par tour de clarification, et de tours par rédaction. */
-const MAX_CLARIFICATION_QUESTIONS = 3;
-const MAX_CLARIFICATION_ROUNDS = 2;
+/** Assemble la question posée à l'enfant : la situation, ce qui n'est pas clair, puis la demande. */
+export function clarificationQuestion(q: { situation?: string; unclear?: string; ask?: string; question?: string }): string {
+  const parts = [q.situation, q.unclear, q.ask].map((x) => x?.trim() ?? "");
+  if (parts.every((x) => x !== "")) return parts.join(" ");
+  return q.question?.trim() ?? "";
+}
+
+const CLARIFIED_MESSAGE = `Merci, tout est clair maintenant ! Touche à nouveau sur « ${SPEC_FINISH_LABEL} » pour que j'écrive ta fiche.`;
 /** Après ce nombre de messages non reconnus sur la même question, on invite l'enfant à toucher une réponse. */
 const MAX_UNRECOGNIZED_ANSWERS = 2;
 
@@ -155,7 +165,7 @@ export class SpecWorkshop {
    * le message de l'enfant est la réponse à la première : les cases liées sont
    * mises à jour, puis la question suivante est posée (une à la fois).
    */
-  async message(kidText: string): Promise<TurnResult & { clarificationsDone?: boolean }> {
+  async message(kidText: string): Promise<TurnResult> {
     const state = this.deps.project.readMeta().state;
     const clarifications = this.readClarifications();
     const index = clarifications?.items.findIndex((i) => i.answer === undefined) ?? -1;
@@ -165,7 +175,7 @@ export class SpecWorkshop {
       ? `CLARIFICATION EN COURS (prioritaire sur la consigne de la fiche complète et du bouton) : en relisant les règles, on a trouvé un doute. Tu as posé à l'enfant la question « ${current.question} » (cases concernées : ${current.slots.join(", ") || "aucune précise"}). Renseigne "answeredClarification" : true si son dernier message répond à cette question, false s'il pose une autre question ou parle d'autre chose (dans ce cas ne modifie aucune case et dis seulement que tu as besoin de sa réponse). Si c'est une réponse : mets à jour ces cases avec la règle clarifiée (status "confirmed"), remercie-le en une phrase. ${
           next
             ? `Pose ensuite UNE seule question, avec 2 à 4 quickReplies : « ${next.question} ».`
-            : "Dis-lui que c'est réglé et que tu réécris sa fiche maintenant ; ne pose plus aucune question et ne parle pas du bouton."
+            : "Remercie-le en une phrase ; ne pose plus aucune question et ne parle pas du bouton (le code le fera)."
         }`
       : undefined;
     const sheetBefore = current ? this.files.readSheet(SPEC_SLOTS) : undefined;
@@ -216,7 +226,7 @@ export class SpecWorkshop {
     if (next) {
       if (!clean || !result.reply.includes(next.question)) say(`Merci ! ${next.question}`, next.answers);
       else say(result.reply, next.answers);
-    } else if (!clean || result.reply.includes("?")) say("C'est réglé, je réécris ta fiche maintenant.", []);
+    } else say(CLARIFIED_MESSAGE, []);
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     delete current.refusals;
@@ -228,7 +238,7 @@ export class SpecWorkshop {
     }
     this.files.writeSheet(sheet);
     this.deps.project.journal({ kind: "specClarificationAnswered", question: current.question });
-    return { ...result, sheet, complete: isComplete(sheet, SPEC_SLOTS), ...(next ? {} : { clarificationsDone: true }) };
+    return { ...result, sheet, complete: isComplete(sheet, SPEC_SLOTS) };
   }
 
   /**
@@ -343,16 +353,19 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       if (issues.length === 0) {
         rank = 2;
         const conformity = await llm.chatJson("conformity", [
-          { role: "system", content: "Tu es le Contrôleur de conformité. La spécification est FONCTIONNELLE : elle ne contient pas de code et n'a pas à en contenir. Vérifie seulement que les règles du jeu sont complètes, non contradictoires et sans ambiguïté pour un joueur (cas limites, tours sans coup possible, fin de partie), que le périmètre défini par l'architecture est respecté (2D, tour par tour ou à événements simples, hors ligne, sur un seul appareil), que les informations cachées sont protégées en mode deux joueurs, et que l'accessibilité est prévue. Ne juge JAMAIS la compilation, les types, le nommage, l'immutabilité, les couches ou la structure du code : ce sont des sujets de fabrication, pas de spécification. Ne signale que les problèmes qui changeraient le comportement du jeu. Pour chaque problème, ajoute une question courte pour lever le doute avec l'enfant de 10 ans qui a inventé le jeu : phrases simples, aucun mot technique, la règle en jeu expliquée par une situation concrète, 2 à 4 réponses possibles dans answers, et les identifiants des cases de sa fiche concernées dans slots (parmi : " + SPEC_SLOTS.map((x) => x.id).join(", ") + "). Réponds en JSON : {\"compliant\": true|false, \"issues\": [{\"issue\": \"…\", \"question\": \"…\", \"answers\": [\"…\"], \"slots\": [\"…\"]}]}" },
+          { role: "system", content: "Tu es le Contrôleur de conformité. La spécification est FONCTIONNELLE : elle ne contient pas de code et n'a pas à en contenir. Vérifie seulement que les règles du jeu sont complètes, non contradictoires et sans ambiguïté pour un joueur (cas limites, tours sans coup possible, fin de partie), que le périmètre défini par l'architecture est respecté (2D, tour par tour ou à événements simples, hors ligne, sur un seul appareil), que les informations cachées sont protégées en mode deux joueurs, et que l'accessibilité est prévue. Ne juge JAMAIS la compilation, les types, le nommage, l'immutabilité, les couches ou la structure du code : ce sont des sujets de fabrication, pas de spécification. Ne signale que les problèmes qui changeraient le comportement du jeu. Pour chaque problème, ajoute une question pour lever le doute avec l'enfant de 10 ans qui a inventé le jeu, en trois temps, en phrases simples et sans mot technique : situation (décris précisément la situation de jeu concernée, avec un cas concret), unclear (explique ce qui n'est pas clair dans cette situation), ask (demande-lui comment le jeu doit fonctionner dans cette situation), puis 2 à 4 réponses possibles dans answers, et les identifiants des cases de sa fiche concernées dans slots (parmi : " + SPEC_SLOTS.map((x) => x.id).join(", ") + "). Réponds en JSON : {\"compliant\": true|false, \"issues\": [{\"issue\": \"…\", \"situation\": \"…\", \"unclear\": \"…\", \"ask\": \"…\", \"answers\": [\"…\"], \"slots\": [\"…\"]}]}" },
           { role: "user", content: `<architecture>\n${architecture}\n</architecture>\n\n<specification>\n${markdown}\n</specification>` },
         ], conformitySchema);
         if (!conformity.compliant) {
           issues = conformity.issues.map((i) => `[conformité] ${typeof i === "string" ? i : i.issue}`);
           questions = conformity.issues.flatMap((i): Clarification[] =>
-            typeof i === "string" || !i.question?.trim()
+            typeof i === "string" || clarificationQuestion(i) === ""
               ? []
-              : [{ source: `[conformité] ${i.issue}`, issue: i.issue, question: i.question.trim(), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
+              : [{ source: `[conformité] ${i.issue}`, issue: i.issue, question: clarificationQuestion(i), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
           );
+          // Une remarque de fond sans question : un second appel demande la question à poser à l'enfant.
+          const missing = conformity.issues.flatMap((i) => (typeof i === "string" ? [i] : clarificationQuestion(i) === "" ? [i.issue] : []));
+          if (opts.askChild && missing.length > 0) questions = [...questions, ...(await this.questionsForIssues(markdown, missing))];
         }
       }
       if (issues.length === 0) {
@@ -400,6 +413,23 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
     project.journal({ kind: "specDraftKept", path: project.rejectedSpecificationPath, issues: draft.issues, rank: draft.rank });
   }
 
+  /** Demande au Contrôleur la question en trois temps à poser à l'enfant pour chaque remarque de fond restée sans question. */
+  private async questionsForIssues(markdown: string, issueTexts: string[]): Promise<Clarification[]> {
+    try {
+      const out = await this.deps.llm.chatJson("conformity", [
+        { role: "system", content: "Pour chaque problème de règle du jeu listé, écris la question à poser à l'enfant de 10 ans qui a inventé le jeu, en phrases simples et sans mot technique, en trois temps : situation (décris précisément la situation de jeu concernée, avec un cas concret), unclear (explique ce qui n'est pas clair dans cette situation), ask (demande-lui comment le jeu doit fonctionner dans cette situation). Ajoute 2 à 4 réponses possibles dans answers et les identifiants des cases concernées dans slots (parmi : " + SPEC_SLOTS.map((x) => x.id).join(", ") + "). Réponds en JSON : {\"issues\": [{\"issue\": \"<le problème, recopié tel quel>\", \"situation\": \"…\", \"unclear\": \"…\", \"ask\": \"…\", \"answers\": [\"…\"], \"slots\": [\"…\"]}]}" },
+        { role: "user", content: `<problemes>\n${issueTexts.join("\n")}\n</problemes>\n\n<specification>\n${markdown}\n</specification>` },
+      ], z.object({ issues: z.array(conformityIssueSchema) }));
+      return out.issues.flatMap((i): Clarification[] =>
+        typeof i === "string" || clarificationQuestion(i) === ""
+          ? []
+          : [{ source: `[conformité] ${issueTexts.find((t) => t === i.issue) ?? i.issue}`, issue: i.issue, question: clarificationQuestion(i), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
+      );
+    } catch {
+      return [];
+    }
+  }
+
   /** Recalcul indépendant de chaque exemple par un autre rôle (et un autre modèle). */
   private async oracleIssues(markdown: string): Promise<{ issues: string[]; questions: Clarification[] }> {
     const oracle = await this.deps.llm.chatJson("testCaseOracle", [
@@ -412,7 +442,11 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       questions: wrong.map((e) => ({
         source: `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`,
         issue: `[exemple ${e.id}] « ${e.expectedInSpec} » ou « ${e.recomputed} » ?`,
-        question: `Dans un de tes exemples, je ne sais pas quel résultat est le bon : « ${e.expectedInSpec} » ou « ${e.recomputed} » ? Lequel est le bon pour ton jeu ?`,
+        question: clarificationQuestion({
+          situation: `Dans un de tes exemples (le n° ${e.id}), ta fiche dit que le résultat est « ${e.expectedInSpec} ».`,
+          unclear: `Mais en refaisant le calcul avec tes règles, je trouve « ${e.recomputed} », donc je ne sais pas quel résultat est le bon.`,
+          ask: "Dans cette situation, que doit-il se passer dans ton jeu ?",
+        }),
         answers: [e.expectedInSpec, e.recomputed].filter((a) => a.length <= 60),
         slots: ["examples"],
       })),
@@ -441,9 +475,8 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
   private async askChild(markdown: string, issues: string[], rank: number, questions: Clarification[]): Promise<Clarification[] | undefined> {
     const { project, guardian } = this.deps;
     const round = (this.readClarifications()?.round ?? 0) + 1;
-    if (round > MAX_CLARIFICATION_ROUNDS) return undefined;
     const items: Clarification[] = [];
-    for (const q of questions.slice(0, MAX_CLARIFICATION_QUESTIONS)) {
+    for (const q of questions) {
       const verdict = await guardian.check(`${q.question}\n${q.answers.join("\n")}`, "factoryOutput");
       if (verdict.decision === "accept") items.push(q);
     }

@@ -654,8 +654,6 @@
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
       setAwaiting(false);
       await refresh();
-      // Dernière question de clarification résolue : on réécrit la fiche sans attendre un clic.
-      if (result.readyToRedraft) await draft();
     } catch (e) {
       thinking.remove();
       setLoader("");

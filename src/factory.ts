@@ -169,9 +169,8 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview");
     return this.exclusiveTurn(slug, async () => {
-      const turn = await this.workshops(project).spec.message(text);
-      // Dernière question de clarification résolue : l'interface relance la rédaction.
-      return { ...turn, readyToRedraft: turn.clarificationsDone === true };
+      // Dernière clarification résolue : l'enfant est invité à recliquer sur le bouton de fin.
+      return this.workshops(project).spec.message(text);
     });
   }
 
