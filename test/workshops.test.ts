@@ -389,6 +389,33 @@ test("rédaction : une incohérence de fond est posée à l'enfant, sa réponse 
   assert.match(JSON.stringify(writer.messages), /<version_precedente>[\s\S]*On rejoue/);
 });
 
+test("rédaction : les suggestions de la question de clarification suivante sont conservées", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: false, issues: [
+      { issue: "Égalité ?", question: "Si égalité, qui gagne ?", answers: ["Personne", "On rejoue"], slots: ["win"] },
+      { issue: "Durée ?", question: "Combien de manches ?", answers: ["Une", "Trois"], slots: [] },
+    ] },
+    { decision: "accept" }, // question 1 relue
+    { decision: "accept" }, // question 2 relue
+    { decision: "accept" }, // message de l'enfant
+    { reply: "Merci ! Combien de manches ?", quickReplies: ["Une", "Trois"], slotUpdates: [] },
+    { decision: "accept" },
+  ]);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+  const first = await workshop.draft(undefined, undefined, { askChild: true });
+  assert.ok(!first.ok && first.clarifications?.length === 2);
+  const turn = await workshop.message("On rejoue");
+  assert.equal(turn.clarificationsDone, undefined);
+  assert.deepEqual(turn.quickReplies, ["Une", "Trois"]);
+});
+
 test("rédaction : après deux tours de clarification, retour à la boucle automatique", async () => {
   const project = await newProject();
   const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
@@ -425,7 +452,8 @@ test("suggestions : le libellé du bouton de fin est retiré, les autres restent
   assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder le style", "Je change la couleur"]), ["Je change la couleur"]);
   assert.deepEqual(withoutFinishLabels(["vérifier et sauvegarder le STYLE", SPEC_FINISH_LABEL.toUpperCase(), "Oui"]), ["Oui"]);
   assert.deepEqual(withoutFinishLabels([DESIGN_FINISH_LABEL]), []);
-  assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder", "Vérifier et sauvegarder la fiche", "Oui, c'est ça"]), ["Oui, c'est ça"]);
+  assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder", "Oui, c'est ça"]), ["Oui, c'est ça"]);
+  assert.deepEqual(withoutFinishLabels(["Vérifier et sauvegarder plus tard", "Vérifier et"]), ["Vérifier et sauvegarder plus tard", "Vérifier et"]);
 });
 
 test("suggestions : aucune quand la fiche est complète (fiche du jeu et style)", async () => {

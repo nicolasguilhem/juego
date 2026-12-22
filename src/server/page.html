@@ -500,8 +500,7 @@
     quick.innerHTML = "";
     const labels = snapshot && snapshot.finishLabels ? Object.values(snapshot.finishLabels) : [];
     for (const r of replies) {
-      const f = r.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
-      if (labels.includes(r) || f.startsWith("verifier et sauvegarder")) continue;
+      if (labels.includes(r)) continue;
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = r;
