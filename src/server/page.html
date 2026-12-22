@@ -111,12 +111,14 @@
   .chat { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; max-height: 46vh; overflow: auto; }
   .chat li { padding: 0.6rem 0.9rem; border-radius: 18px; max-width: 46ch; }
   .chat li.factory { background: var(--sky); align-self: flex-start; border-bottom-left-radius: 4px; }
-  .chat li.kid { background: var(--sun); color: #1F2A44; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .chat li.kid { white-space: pre-wrap; background: var(--sun); color: #1F2A44; align-self: flex-end; border-bottom-right-radius: 4px; }
   .quick { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
   .quick button { min-height: 48px; font-weight: 600; background: var(--paper); color: var(--ink); border: 2px solid var(--teal); border-radius: 999px; padding: 0.4rem 1rem; }
   .composer { display: flex; gap: 0.5rem; }
   .composer input, textarea, input[type=text] { flex: 1; font: inherit; min-height: 52px; padding: 0.6rem 0.9rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); width: 100%; }
   textarea { min-height: 80px; resize: vertical; }
+  #chat-controls .composer { align-items: flex-end; }
+  #message { min-height: 52px; max-height: 10.5rem; resize: none; overflow-y: auto; line-height: 1.4; }
   .sheet { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
   .sheet li { padding: 0.45rem 0.7rem; border-radius: var(--radius-small); border: 2px solid var(--sky); font-size: 1rem; }
   .sheet li[data-status=confirmed] { border-color: var(--done); }
@@ -225,8 +227,7 @@
 </div>
 
 <main>
-  <section aria-labelledby="work-title">
-    <h2 id="work-title">Le chef d'atelier</h2>
+  <section aria-label="Discussion">
     <p class="now" id="now" aria-live="polite">Bienvenue à juego !</p>
 
     <div class="panel" id="panel-new">
@@ -240,7 +241,7 @@
       <div class="quick" id="quick"></div>
       <div class="chat-controls" id="chat-controls">
         <div class="composer">
-          <input type="text" id="message" maxlength="1500" aria-label="Mon message">
+          <textarea id="message" rows="1" maxlength="1500" aria-label="Mon message (Entrée pour envoyer, Maj + Entrée pour aller à la ligne)"></textarea>
           <button class="primary" id="send" type="button">Envoyer</button>
         </div>
         <div class="row-actions"><button class="secondary" id="draft" type="button" disabled>Vérifier et sauvegarder la fiche du jeu</button><button class="secondary" id="rejected-open" type="button" hidden>Voir le brouillon refusé (adulte)</button></div>
@@ -659,7 +660,7 @@
       thinking.remove();
       setLoader("");
       // Le texte de l'enfant n'est pas perdu : on le remet dans la zone de saisie.
-      if (!input.value) input.value = text;
+      if (!input.value) { input.value = text; input.dispatchEvent(new Event("input")); }
       showError(e.name === "TimeoutError" || e.name === "AbortError" ? "Je n'ai pas réussi à répondre à temps. Attends un instant puis réessaie !" : "Je n'ai pas pu répondre. Ton message est gardé, réessaie !", e.name === "TimeoutError" || e.name === "AbortError" ? [] : [e.message]);
       setAwaiting(false);
       // Le tour a pu se terminer côté serveur : on relit la discussion pour ne rien dupliquer.
@@ -791,8 +792,15 @@
     }
   }
 
-  $("send").addEventListener("click", () => sendMessage($("message").value));
-  $("message").addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendMessage($("message").value); });
+  $("send").addEventListener("click", () => { sendMessage($("message").value); fitMessage(); });
+  const fitMessage = () => { const m = $("message"); m.style.height = "auto"; m.style.height = m.scrollHeight + 4 + "px"; };
+  $("message").addEventListener("input", fitMessage);
+  $("message").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
+    ev.preventDefault();
+    sendMessage($("message").value);
+    fitMessage();
+  });
   $("draft").addEventListener("click", draft);
   document.querySelectorAll("[data-gate]").forEach((b) => b.addEventListener("click", () => onGate(b.dataset.gate, b.dataset.approved === "true")));
   $("reason-send").addEventListener("click", () => {
