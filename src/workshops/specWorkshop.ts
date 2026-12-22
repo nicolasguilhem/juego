@@ -93,6 +93,7 @@ const conformityIssueSchema = z.union([
 const conformitySchema = z.object({ compliant: z.boolean(), issues: z.array(conformityIssueSchema) });
 
 /** Au plus ce nombre de questions par tour de clarification, et de tours par rédaction. */
+const FINISH_STEM = "Vérifier et sauvegarder";
 const MAX_CLARIFICATION_QUESTIONS = 3;
 const MAX_CLARIFICATION_ROUNDS = 2;
 
@@ -158,7 +159,7 @@ export class SpecWorkshop {
     const current = clarifications && index >= 0 ? clarifications.items[index] : undefined;
     const next = clarifications && index >= 0 ? clarifications.items[index + 1] : undefined;
     const block = current
-      ? `CLARIFICATION EN COURS (prioritaire sur la consigne de la fiche complète et du bouton) : en relisant les règles, on a trouvé un doute. Tu as posé à l'enfant la question « ${current.question} » (cases concernées : ${current.slots.join(", ") || "aucune précise"}). Son dernier message est sa réponse : mets à jour ces cases avec la règle clarifiée (status "confirmed"), remercie-le en une phrase. ${
+      ? `CLARIFICATION EN COURS (prioritaire sur la consigne de la fiche complète et du bouton) : en relisant les règles, on a trouvé un doute. Tu as posé à l'enfant la question « ${current.question} » (cases concernées : ${current.slots.join(", ") || "aucune précise"}). Renseigne "answeredClarification" : true si son dernier message répond à cette question, false s'il pose une autre question ou parle d'autre chose (dans ce cas ne modifie aucune case et dis seulement que tu as besoin de sa réponse). Si c'est une réponse : mets à jour ces cases avec la règle clarifiée (status "confirmed"), remercie-le en une phrase. ${
           next
             ? `Pose ensuite UNE seule question, avec 2 à 4 quickReplies : « ${next.question} ».`
             : "Dis-lui que c'est réglé et que tu réécris sa fiche maintenant ; ne pose plus aucune question et ne parle pas du bouton."
@@ -180,14 +181,25 @@ export class SpecWorkshop {
       kidText,
     );
     if (!clarifications || !current || result.guardian) return result;
-    // La réponse du LLM a été remplacée par le repli du Gardien : la question suivante (ou la conclusion) est posée telle que mémorisée.
-    if (result.fallback) {
-      const reply = next ? next.question : "C'est réglé, je réécris ta fiche maintenant.";
-      const quickReplies = next ? next.answers : [];
-      this.files.appendHistory(state.iteration, { from: "factory", text: reply, quickReplies });
+    const iteration = state.iteration;
+    const say = (reply: string, quickReplies: string[]) => {
+      this.files.replaceLastHistory(iteration, { from: "factory", text: reply, quickReplies });
       result.reply = reply;
       result.quickReplies = quickReplies;
+    };
+    // Le message ne répond pas à la question : elle reste ouverte et est reposée telle que mémorisée.
+    if (result.answeredClarification === false) {
+      say(current.question, current.answers);
+      this.deps.project.journal({ kind: "specClarificationRepeated", question: current.question });
+      return result;
     }
+    // La question suivante (ou la conclusion) est posée par le code, jamais laissée au LLM.
+    if (next) {
+      if (result.fallback || result.reply.includes(FINISH_STEM) || !result.reply.includes(next.question)) {
+        const thanks = result.fallback || result.reply.includes(FINISH_STEM) ? "Merci !" : result.reply.trim();
+        say(`${thanks} ${next.question}`, next.answers);
+      } else say(result.reply, next.answers);
+    } else if (result.fallback) say("C'est réglé, je réécris ta fiche maintenant.", []);
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     this.writeClarifications(clarifications);
@@ -387,6 +399,19 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
     const first = items[0]!;
     this.files.appendHistory(project.readMeta().state.iteration, { from: "factory", text: first.question, quickReplies: first.answers });
     return items;
+  }
+
+  /**
+   * Bouton de fin cliqué avec une question ouverte : la question est republiée dans la discussion
+   * (sauf si c'est déjà le dernier message) et renvoyée pour l'affichage.
+   */
+  repostOpenClarification(): string | undefined {
+    const open = this.readClarifications()?.items.find((i) => i.answer === undefined);
+    if (!open) return undefined;
+    const iteration = this.deps.project.readMeta().state.iteration;
+    const last = this.files.readHistory(iteration).at(-1);
+    if (!(last?.from === "factory" && last.text.includes(open.question))) this.files.appendHistory(iteration, { from: "factory", text: open.question, quickReplies: open.answers });
+    return open.question;
   }
 
   /** Vrai s'il reste au moins une question posée à l'enfant sans réponse. */

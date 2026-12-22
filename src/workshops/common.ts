@@ -93,6 +93,8 @@ export interface TurnResult {
   /** Vrai quand la réponse du LLM a été remplacée par le texte de repli (Gardien). */
   fallback?: boolean;
   alertAdult?: boolean;
+  /** Pendant une clarification : le LLM indique si le message de l'enfant répond bien à la question posée. */
+  answeredClarification?: boolean;
 }
 
 export const turnSchema = z.object({
@@ -103,6 +105,8 @@ export const turnSchema = z.object({
     .default([]),
   /** Demande hors périmètre ou différée (sons, indices, en ligne…) à ranger dans la boîte à idées. */
   ideaForLater: z.string().nullable().optional(),
+  /** Renseigné seulement pendant une question de clarification : faux si l'enfant ne répond pas à la question. */
+  answeredClarification: z.boolean().optional(),
 });
 
 export function emptySheet(slots: SlotDefinition[]): Sheet {
@@ -150,6 +154,13 @@ export class WorkshopFiles {
 
   appendHistory(iteration: number, entry: Omit<ChatEntry, "at">): void {
     appendFileSync(this.historyPath(iteration), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  }
+
+  /** Remplace le dernier message de l'historique (la réponse du LLM corrigée par le code). */
+  replaceLastHistory(iteration: number, entry: Omit<ChatEntry, "at">): void {
+    const lines = readFileSync(this.historyPath(iteration), "utf8").split("\n").filter((l) => l.trim() !== "");
+    lines[lines.length - 1] = JSON.stringify({ at: new Date().toISOString(), ...entry });
+    writeFileSync(this.historyPath(iteration), `${lines.join("\n")}\n`);
   }
 
   readHistory(iteration: number): ChatEntry[] {
@@ -258,7 +269,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
 
   ctx.files.writeSheet(sheet);
   ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply, quickReplies });
-  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }) };
+  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }), ...(turn.answeredClarification === undefined ? {} : { answeredClarification: turn.answeredClarification }) };
 }
 
 export function addIdeaForLater(project: Project, idea: string): void {
