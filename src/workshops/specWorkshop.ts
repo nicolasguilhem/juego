@@ -104,6 +104,8 @@ export function clarificationQuestion(q: { situation?: string; unclear?: string;
   return q.question?.trim() ?? "";
 }
 
+/** Soupape de sécurité : au-delà, la rédaction retombe sur sa boucle automatique et garde le brouillon pour un adulte. */
+const MAX_CLARIFICATION_ROUNDS = 10;
 const CLARIFIED_MESSAGE = `Merci, tout est clair maintenant ! Touche à nouveau sur « ${SPEC_FINISH_LABEL} » pour que j'écrive ta fiche.`;
 /** Après ce nombre de messages non reconnus sur la même question, on invite l'enfant à toucher une réponse. */
 const MAX_UNRECOGNIZED_ANSWERS = 2;
@@ -226,7 +228,7 @@ export class SpecWorkshop {
     if (next) {
       if (!clean || !result.reply.includes(next.question)) say(`Merci ! ${next.question}`, next.answers);
       else say(result.reply, next.answers);
-    } else say(CLARIFIED_MESSAGE, []);
+    }
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     delete current.refusals;
@@ -238,7 +240,10 @@ export class SpecWorkshop {
     }
     this.files.writeSheet(sheet);
     this.deps.project.journal({ kind: "specClarificationAnswered", question: current.question });
-    return { ...result, sheet, complete: isComplete(sheet, SPEC_SLOTS) };
+    const complete = isComplete(sheet, SPEC_SLOTS);
+    // Dernière réponse : on ne renvoie l'enfant vers le bouton que s'il est réellement actif.
+    if (!next) say(complete ? CLARIFIED_MESSAGE : clean ? result.reply : "Merci, c'est noté ! Il reste encore quelques cases à remplir avant que j'écrive ta fiche.", []);
+    return { ...result, sheet, complete };
   }
 
   /**
@@ -294,8 +299,8 @@ export class SpecWorkshop {
    * - Avec `askChild`, une incohérence fonctionnelle (exemple faux, règle
    *   ambiguë) qui s'accompagne d'une question n'est pas devinée par le
    *   Rédacteur : le brouillon est gardé et les questions sont renvoyées
-   *   (`clarifications`) pour être posées à l'enfant, au plus
-   *   `MAX_CLARIFICATION_ROUNDS` fois par spécification.
+   *   (`clarifications`) pour être posées à l'enfant, sans plafond de questions
+   *   par tour ; seule la soupape `MAX_CLARIFICATION_ROUNDS` évite une boucle infinie.
    */
   async draft(
     maxAttempts = 4,
@@ -420,12 +425,20 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
         { role: "system", content: "Pour chaque problème de règle du jeu listé, écris la question à poser à l'enfant de 10 ans qui a inventé le jeu, en phrases simples et sans mot technique, en trois temps : situation (décris précisément la situation de jeu concernée, avec un cas concret), unclear (explique ce qui n'est pas clair dans cette situation), ask (demande-lui comment le jeu doit fonctionner dans cette situation). Ajoute 2 à 4 réponses possibles dans answers et les identifiants des cases concernées dans slots (parmi : " + SPEC_SLOTS.map((x) => x.id).join(", ") + "). Réponds en JSON : {\"issues\": [{\"issue\": \"<le problème, recopié tel quel>\", \"situation\": \"…\", \"unclear\": \"…\", \"ask\": \"…\", \"answers\": [\"…\"], \"slots\": [\"…\"]}]}" },
         { role: "user", content: `<problemes>\n${issueTexts.join("\n")}\n</problemes>\n\n<specification>\n${markdown}\n</specification>` },
       ], z.object({ issues: z.array(conformityIssueSchema) }));
-      return out.issues.flatMap((i): Clarification[] =>
-        typeof i === "string" || clarificationQuestion(i) === ""
-          ? []
-          : [{ source: `[conformité] ${issueTexts.find((t) => t === i.issue) ?? i.issue}`, issue: i.issue, question: clarificationQuestion(i), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }],
-      );
-    } catch {
+      const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+      const used = new Set<string>();
+      return out.issues.flatMap((i, idx): Clarification[] => {
+        if (typeof i === "string" || clarificationQuestion(i) === "") return [];
+        // Rattache la question à la remarque d'origine (texte identique, sinon même rang) ; ignore le reste.
+        const original =
+          issueTexts.find((t) => norm(t) === norm(i.issue)) ??
+          (out.issues.length === issueTexts.length ? issueTexts[idx] : undefined);
+        if (original === undefined || used.has(original)) return [];
+        used.add(original);
+        return [{ source: `[conformité] ${original}`, issue: original, question: clarificationQuestion(i), answers: i.answers ?? [], slots: (i.slots ?? []).filter((id) => SPEC_SLOTS.some((x) => x.id === id)) }];
+      });
+    } catch (error) {
+      this.deps.project.journal({ kind: "specClarificationQuestionsFailed", error: error instanceof Error ? error.message : String(error) });
       return [];
     }
   }
@@ -445,7 +458,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
         question: clarificationQuestion({
           situation: `Dans un de tes exemples (le n° ${e.id}), ta fiche dit que le résultat est « ${e.expectedInSpec} ».`,
           unclear: `Mais en refaisant le calcul avec tes règles, je trouve « ${e.recomputed} », donc je ne sais pas quel résultat est le bon.`,
-          ask: "Dans cette situation, que doit-il se passer dans ton jeu ?",
+          ask: `Dans cette situation, que doit-il se passer dans ton jeu : « ${e.expectedInSpec} » ou « ${e.recomputed} » ? Tu peux aussi me répondre avec tes mots.`,
         }),
         answers: [e.expectedInSpec, e.recomputed].filter((a) => a.length <= 60),
         slots: ["examples"],
@@ -469,12 +482,16 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
   /**
    * Garde le brouillon, mémorise les questions (relues par le Gardien) et poste
    * la première dans la discussion. Renvoie `undefined` si on ne peut pas
-   * questionner l'enfant (tours épuisés, aucune question admise) : la rédaction
+   * questionner l'enfant (soupape de tours atteinte, aucune question admise) : la rédaction
    * retombe alors sur sa boucle automatique.
    */
   private async askChild(markdown: string, issues: string[], rank: number, questions: Clarification[]): Promise<Clarification[] | undefined> {
     const { project, guardian } = this.deps;
     const round = (this.readClarifications()?.round ?? 0) + 1;
+    if (round > MAX_CLARIFICATION_ROUNDS) {
+      project.journal({ kind: "specClarificationRoundsExhausted", round });
+      return undefined;
+    }
     const items: Clarification[] = [];
     for (const q of questions) {
       const verdict = await guardian.check(`${q.question}\n${q.answers.join("\n")}`, "factoryOutput");

@@ -435,6 +435,22 @@ test("rédaction : pas de plafond de tours ni de questions, la question a trois 
   assert.match(q, /ta fiche dit que le résultat est « a »[\s\S]*je trouve « b »[\s\S]*Dans cette situation, que doit-il se passer/);
 });
 
+test("rédaction : la soupape de tours referme la boucle de clarification", async () => {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const bad = { examples: [{ id: "1", expectedInSpec: "a", recomputed: "b", matches: false }] };
+  const script: unknown[] = [];
+  for (let i = 0; i < 11; i++) script.push({ markdown: good }, bad, { decision: "accept" });
+  const llm = fakeLlm(script as never);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  for (let i = 0; i < 10; i++) {
+    const r = await workshop.draft(1, undefined, { askChild: true });
+    assert.ok(!r.ok && r.clarifications, `tour ${i + 1}`);
+  }
+  const last = await workshop.draft(1, undefined, { askChild: true });
+  assert.ok(!last.ok && !last.clarifications && last.kept);
+});
+
 test("rédaction : une remarque sans question reçoit une question en trois temps par un second appel", async () => {
   const project = await newProject();
   const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
