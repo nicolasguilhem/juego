@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeTempDir } from "./helpers/tmp.ts";
 import { OpencodeAgent } from "../src/agent/opencode.ts";
+import { Factory } from "../src/factory.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { Fabrication } from "../src/pipeline/fabrication.ts";
 import type { PlanStep } from "../src/pipeline/plan.ts";
@@ -319,4 +320,27 @@ test("CommandError garde la fin de stderr, où se trouve la vraie cause", () => 
   const stderr = `${"x".repeat(3000)}\nerror: la vraie cause`;
   const error = new CommandError("sbx create", { exitCode: 1, stdout: "", stderr, stdoutBuffer: Buffer.alloc(0), timedOut: false });
   assert.match(error.message, /la vraie cause$/);
+});
+
+test("projets sous le dossier de root : fabrication refusée avant toute sandbox, message pour l'adulte", async () => {
+  const projectsDir = makeTempDir("juego-root-");
+  const runner = new FakeSandboxRunner({ agent: () => [], verify: () => verifyOutput({}) });
+  const project = await new ProjectStore(projectsDir, runner).create({ name: "Jeu", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
+  project.setState({ ...project.readMeta().state, phase: "implementing" });
+  const factory = new Factory({ ...TEST_CONFIG, projectsDir }, runner, { env: { TEST_KEY: "k" }, rootHome: projectsDir });
+  const events: ProgressEvent[] = [];
+  factory.bus.onProgress((e) => events.push(e));
+
+  const result = await factory.fabricate(project.readMeta().slug);
+
+  assert.equal(result.status, "needsAdult");
+  const { state, completedSteps } = project.readMeta();
+  assert.equal(state.phase, "needsAdult");
+  assert.match(state.lastReason ?? "", /déplacer ce dossier hors de/);
+  assert.deepEqual(completedSteps, []);
+  assert.deepEqual(events.map((e) => e.type), ["needsAdult"]);
+  assert.equal(project.readJournal().some((e) => e.kind === "process" && e.command === "sbx"), false);
+
+  factory.resumeAfterAdult(project.readMeta().slug);
+  assert.equal(project.readMeta().state.phase, "implementing");
 });

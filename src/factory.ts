@@ -42,6 +42,8 @@ export interface FactoryOptions {
   fetch?: FetchLike;
   env?: Record<string, string | undefined>;
   bus?: ProgressBus;
+  /** Dossier que la sandbox ne peut pas recréer (par défaut `/root`) ; remplaçable pour les tests. */
+  rootHome?: string;
 }
 
 /** Message d'erreur listant les cases qu'il reste à finir. */
@@ -378,6 +380,13 @@ export class Factory {
   }
 
   private async runFabrication(project: Project, meta: ProjectMeta, changes: string[]): Promise<FabricateResult> {
+    // Refus avant tout travail : aucune sandbox ne pourrait être créée, et réessayer n'y changerait rien.
+    const unreachable = this.unreachableProjectsDir();
+    if (unreachable) {
+      this.applyEvent(project, { type: "buildFailed", report: unreachable });
+      this.bus.emitProgress({ type: "needsAdult", kidMessage: "Je ne peux pas fabriquer ton jeu ici. Appelle un adulte !", report: unreachable });
+      return { status: "needsAdult", report: unreachable };
+    }
     const llm = this.llmFor(project);
     const guardian = new Guardian({ llm });
     const initializer = new ProjectInitializer(this.runner, this.config.flutter.command);
@@ -469,6 +478,28 @@ export class Factory {
     return done;
   }
 
+  /**
+   * En mode clone, sbx recrée dans la VM le chemin de l'hôte : sous /root,
+   * l'utilisateur de la VM ne peut pas l'écrire. Renvoie l'explication
+   * destinée à l'adulte, ou rien si le dossier des projets convient.
+   */
+  private unreachableProjectsDir(): string | undefined {
+    const { projectsDir } = this.config;
+    let real = projectsDir;
+    try {
+      real = realpathSync(projectsDir);
+    } catch {
+      // Dossier pas encore créé : on garde le chemin configuré.
+    }
+    const root = this.options.rootHome ?? "/root";
+    if (![projectsDir, real].some((p) => p === root || p.startsWith(`${root}/`))) return undefined;
+    return (
+      `Fabrication impossible : les projets sont rangés dans ${projectsDir}, sous ${root}, et la sandbox ne peut pas y copier le jeu (permission refusée). ` +
+      `À faire par un adulte : arrêter juego, déplacer ce dossier hors de ${root} (par exemple /srv/juego/projets), ` +
+      `indiquer le nouvel emplacement dans « projectsDir » (~/.juego/config.json), relancer juego puis reprendre la fabrication.`
+    );
+  }
+
   async doctor(): Promise<DoctorCheck[]> {
     const checks: DoctorCheck[] = [];
     const major = Number(process.versions.node.split(".")[0]);
@@ -509,20 +540,11 @@ export class Factory {
         message: this.env[provider.apiKeyEnv] ? `clé présente (${provider.apiKeyEnv})` : `variable ${provider.apiKeyEnv} absente`,
       });
     }
-    // En mode clone, sbx recrée dans la VM le chemin de l'hôte : sous /root, l'utilisateur de la VM ne peut pas l'écrire.
-    let projectsReal = this.config.projectsDir;
-    try {
-      projectsReal = realpathSync(this.config.projectsDir);
-    } catch {
-      // Dossier pas encore créé : on garde le chemin configuré.
-    }
-    const underRoot = [this.config.projectsDir, projectsReal].some((p) => p === "/root" || p.startsWith("/root/"));
+    const unreachable = this.unreachableProjectsDir();
     checks.push({
       id: "projets-hors-root",
-      ok: !underRoot,
-      message: underRoot
-        ? `les projets sont dans ${this.config.projectsDir} : sbx ne peut pas y cloner le jeu (permission refusée dans la sandbox). Choisis un dossier hors de /root (projectsDir) et lance juego avec un utilisateur non root`
-        : `dossier des projets : ${this.config.projectsDir}`,
+      ok: !unreachable,
+      message: unreachable ?? `dossier des projets : ${this.config.projectsDir}`,
     });
     const kit = resolveKit(this.config.sandbox.flutterKit);
     const kitIsLocal = kit.startsWith("/") || kit.startsWith(".");

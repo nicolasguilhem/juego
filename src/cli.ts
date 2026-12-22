@@ -162,6 +162,8 @@ async function main(argv: string[]): Promise<number> {
       const result = await factory.fabricate(target);
       if (result.status === "ready") return 0;
       if (result.status === "paused") console.log(`\nPause : ${result.reason}`);
+      // La ligne de commande est tenue par un adulte : avec --details, le rapport est déjà affiché.
+      if (result.status === "needsAdult" && !values.details) console.log(`\n${result.report}`);
       return 2;
     }
     case "jouer": {
