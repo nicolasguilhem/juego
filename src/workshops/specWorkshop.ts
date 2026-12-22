@@ -175,6 +175,7 @@ export class SpecWorkshop {
         role: "interviewer",
         systemPrompt: specInterviewPrompt(state.revision ? state.lastReason : undefined, block),
         iteration: state.iteration,
+        keepSuggestions: Boolean(current && next),
       },
       kidText,
     );
