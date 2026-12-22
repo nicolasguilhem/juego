@@ -533,10 +533,43 @@ test("clarification : sans answeredClarification explicite, le message n'est pas
     { decision: "accept" },
     { reply: "Pose-moi ta question !", quickReplies: [], slotUpdates: [] },
     { decision: "accept" },
+    { answered: false },
   ]);
   const turn = await workshop.message("c'est quoi une égalité");
   assert.match(turn.reply, /Si égalité, qui gagne \?$/);
   assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
+});
+
+test("clarification : une réponse proposée est reconnue même si le LLM oublie answeredClarification", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Super, merci !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("on rejoue");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "on rejoue");
+  assert.match(turn.reply, /Combien de manches \?$/);
+});
+
+test("clarification : flag absent et réponse libre, un appel dédié tranche", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+    { answered: true },
+  ]);
+  await workshop.message("le premier à jouer gagne");
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, "le premier à jouer gagne");
+});
+
+test("clarification : après deux messages non reconnus, l'enfant est invité à toucher une réponse", async () => {
+  const miss = [{ decision: "accept" }, { reply: "Hum.", quickReplies: [], slotUpdates: [], answeredClarification: false }, { decision: "accept" }];
+  const workshop = await clarifiedWorkshop([...miss, ...miss]);
+  const one = await workshop.message("bof");
+  assert.doesNotMatch(one.reply, /Touche une des réponses/);
+  const two = await workshop.message("bof bof");
+  assert.match(two.reply, /Touche une des réponses proposées/);
+  assert.equal(workshop.readClarifications()!.items[0]!.refusals, 2);
 });
 
 test("clarification : une question reformulée par le LLM n'est pas doublée", async () => {
