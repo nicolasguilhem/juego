@@ -5,7 +5,7 @@ import type { Guardian } from "../guardrails/guardian.ts";
 import type { LlmClient } from "../llm/client.ts";
 import type { Project } from "../storage/projectStore.ts";
 import { sha256 } from "../storage/projectStore.ts";
-import { SPEC_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, isComplete, sheetToText } from "./common.ts";
+import { SPEC_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, isComplete, mentionsFinishButton, sheetToText } from "./common.ts";
 import { lintSpecification } from "./specLinter.ts";
 
 /** Refus du linter pouvant être réparés sans consommer le budget de tentatives de fond. */
@@ -93,7 +93,6 @@ const conformityIssueSchema = z.union([
 const conformitySchema = z.object({ compliant: z.boolean(), issues: z.array(conformityIssueSchema) });
 
 /** Au plus ce nombre de questions par tour de clarification, et de tours par rédaction. */
-const FINISH_STEM = "Vérifier et sauvegarder";
 const MAX_CLARIFICATION_QUESTIONS = 3;
 const MAX_CLARIFICATION_ROUNDS = 2;
 
@@ -165,6 +164,7 @@ export class SpecWorkshop {
             : "Dis-lui que c'est réglé et que tu réécris sa fiche maintenant ; ne pose plus aucune question et ne parle pas du bouton."
         }`
       : undefined;
+    const sheetBefore = current ? this.files.readSheet(SPEC_SLOTS) : undefined;
     const result = await interviewTurn(
       {
         project: this.deps.project,
@@ -187,19 +187,24 @@ export class SpecWorkshop {
       result.reply = reply;
       result.quickReplies = quickReplies;
     };
-    // Le message ne répond pas à la question : elle reste ouverte et est reposée telle que mémorisée.
-    if (result.answeredClarification === false) {
-      say(current.question, current.answers);
+    // Sans « true » explicite, le message n'est pas une réponse : la question reste ouverte, la fiche est celle d'avant le tour.
+    if (result.answeredClarification !== true) {
+      if (sheetBefore) this.files.writeSheet(sheetBefore);
+      const explanation = this.oneSentence(result);
+      say(explanation ? `${explanation} ${current.question}` : current.question, current.answers);
+      if (sheetBefore) {
+        result.sheet = sheetBefore;
+        result.complete = isComplete(sheetBefore, SPEC_SLOTS);
+      }
       this.deps.project.journal({ kind: "specClarificationRepeated", question: current.question });
       return result;
     }
     // La question suivante (ou la conclusion) est posée par le code, jamais laissée au LLM.
+    const clean = !result.fallback && !mentionsFinishButton(result.reply);
     if (next) {
-      if (result.fallback || result.reply.includes(FINISH_STEM) || !result.reply.includes(next.question)) {
-        const thanks = result.fallback || result.reply.includes(FINISH_STEM) ? "Merci !" : result.reply.trim();
-        say(`${thanks} ${next.question}`, next.answers);
-      } else say(result.reply, next.answers);
-    } else if (result.fallback) say("C'est réglé, je réécris ta fiche maintenant.", []);
+      if (!clean || !result.reply.includes(next.question)) say(`Merci ! ${next.question}`, next.answers);
+      else say(result.reply, next.answers);
+    } else if (!clean || result.reply.includes("?")) say("C'est réglé, je réécris ta fiche maintenant.", []);
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     this.writeClarifications(clarifications);
@@ -211,6 +216,13 @@ export class SpecWorkshop {
     this.files.writeSheet(sheet);
     this.deps.project.journal({ kind: "specClarificationAnswered", question: current.question });
     return { ...result, sheet, complete: isComplete(sheet, SPEC_SLOTS), ...(next ? {} : { clarificationsDone: true }) };
+  }
+
+  /** Réponse du LLM à une question de l'enfant sur la clarification : une phrase sans question ni renvoi au bouton, sinon rien. */
+  private oneSentence(result: TurnResult): string | undefined {
+    const text = result.reply.trim();
+    if (result.fallback || text === "" || text.length > 240 || text.includes("?") || mentionsFinishButton(text)) return undefined;
+    return text;
   }
 
   /**

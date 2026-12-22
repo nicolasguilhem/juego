@@ -207,8 +207,8 @@ export class Factory {
       }
       if (!fromRejected && spec.readClarifications()) {
         if (spec.hasOpenClarification()) {
-          spec.repostOpenClarification();
-          return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const, pending: true as const };
+          const question = spec.repostOpenClarification();
+          return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const, pending: true as const, question };
         }
         seed = spec.clarifiedSeed();
       }

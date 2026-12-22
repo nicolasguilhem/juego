@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Role } from "../config.ts";
@@ -50,10 +50,18 @@ export const DESIGN_FINISH_LABEL = "Vérifier et sauvegarder le style";
 
 const foldLabel = (t: string) => t.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
+/** Début commun des libellés des boutons de fin. */
+const FINISH_STEM = "Vérifier et sauvegarder";
+
+/** Vrai si le texte renvoie au bouton de fin (casse et accents ignorés). */
+export function mentionsFinishButton(text: string): boolean {
+  return foldLabel(text).includes(foldLabel(FINISH_STEM));
+}
+
 /** Retire des suggestions celles qui répètent le bouton de fin : il est déjà affiché sous la zone de saisie. */
 export function withoutFinishLabels(replies: string[]): string[] {
   // Correspondance exacte (casse et accents ignorés) : les libellés et leur début commun « Vérifier et sauvegarder ».
-  const stem = foldLabel("Vérifier et sauvegarder");
+  const stem = foldLabel(FINISH_STEM);
   const finish = new Set([stem, ...[SPEC_FINISH_LABEL, DESIGN_FINISH_LABEL].map(foldLabel)]);
   return replies.filter((r) => !finish.has(foldLabel(r)));
 }
@@ -156,11 +164,16 @@ export class WorkshopFiles {
     appendFileSync(this.historyPath(iteration), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
   }
 
-  /** Remplace le dernier message de l'historique (la réponse du LLM corrigée par le code). */
+  /** Remplace la dernière réponse de la fabrique de l'historique (corrigée par le code), en gardant son horodatage. */
   replaceLastHistory(iteration: number, entry: Omit<ChatEntry, "at">): void {
-    const lines = readFileSync(this.historyPath(iteration), "utf8").split("\n").filter((l) => l.trim() !== "");
-    lines[lines.length - 1] = JSON.stringify({ at: new Date().toISOString(), ...entry });
-    writeFileSync(this.historyPath(iteration), `${lines.join("\n")}\n`);
+    const path = this.historyPath(iteration);
+    const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "");
+    const last = lines.length > 0 ? (JSON.parse(lines[lines.length - 1]!) as ChatEntry) : undefined;
+    if (!last || last.from !== "factory") throw new Error("Le dernier message de l'historique n'est pas une réponse de la fabrique.");
+    lines[lines.length - 1] = JSON.stringify({ ...entry, at: last.at });
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, `${lines.join("\n")}\n`);
+    renameSync(tmp, path);
   }
 
   readHistory(iteration: number): ChatEntry[] {
