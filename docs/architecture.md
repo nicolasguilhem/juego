@@ -80,7 +80,9 @@ Un événement non accepté dans la phase courante est refusé explicitement, sa
 
 Chaque niveau pointe vers un couple fournisseur et modèle, et chaque fournisseur peut être différent. Un rôle peut changer de niveau par `llm.roleOverrides`. Les messages d'avancement de la fabrication ne passent par aucun LLM : ils viennent de gabarits de phrases (`src/progress/events.ts`).
 
-**Incohérences de la spécification (phase 1).** Quand le Contrôleur de conformité ou le recalcul des exemples signale une incohérence fonctionnelle accompagnée d'une question, la rédaction s'arrête : le brouillon est gardé (visible de l'adulte), les questions (relues par le Gardien, `entrants/clarifications.json`) sont posées à l'enfant une à la fois dans la discussion (la situation, ce qui n'est pas clair, puis la demande ; une remarque sans question en reçoit une par un second appel), sans passer au point suivant tant que le courant n'est pas clarifié. Chaque réponse met à jour les cases liées. Quand tout est clarifié, l'enfant est invité à cliquer à nouveau sur « Vérifier et sauvegarder la fiche du jeu » : la rédaction repart alors du brouillon en n'appliquant que ces réponses. Aucun plafond de questions ni de tours. La phase reste `specInterview` : aucune transition nouvelle.
+**Incohérences de la spécification (phase 1).** Quand le Contrôleur de conformité ou le recalcul des exemples signale une incohérence fonctionnelle accompagnée d'une question, la rédaction s'arrête : le brouillon est gardé (visible de l'adulte), les questions (relues par le Gardien, `brouillons/clarifications.json`) sont posées à l'enfant une à la fois dans la discussion (la situation, ce qui n'est pas clair, puis la demande ; une remarque sans question en reçoit une par un second appel), sans passer au point suivant tant que le courant n'est pas clarifié. Chaque réponse met à jour les cases liées. Quand tout est clarifié, l'enfant est invité à cliquer à nouveau sur « Vérifier et sauvegarder la fiche du jeu » : la rédaction repart alors du brouillon en n'appliquant que ces réponses. Aucun plafond de questions ; au-delà de 10 séries, la rédaction corrige seule. La phase reste `specInterview` : aucune transition nouvelle.
+
+**Historique des décisions.** Chaque clarification tranchée est aussi ajoutée à `brouillons/decisions.json`, qui survit aux séries suivantes, à la réussite de la rédaction et à un refus à la porte 1. Le Rédacteur reçoit toutes les décisions à chaque tentative ; le Contrôleur de conformité reçoit celles qui font foi, pour ne pas reposer une question tranchée et pour signaler une spécification qui contredit une décision (corrigée sans réinterroger l'enfant). Le recalcul des exemples n'en reçoit aucune, pour rester indépendant. Une question identique à une question tranchée est écartée par le code. Quand l'enfant revient sur une case (refus à la porte 1 avec un motif qui la rouvre, ou changement de sa valeur pendant l'entretien, hors clarification), les décisions liées passent à `toReview` : simple contexte pour le Rédacteur, la fiche l'emporte.
 
 ## Flux de fabrication (phase 5)
 
@@ -120,6 +122,7 @@ Une itération d'amélioration (après les retours de l'enfant) utilise un plan 
     design/design.md, design-tokens.json, maquettes/maquettes.html
     idees-plus-tard.md
     historique/                versions précédentes de la spec et du design
+  brouillons/                  brouillon refusé, clarifications en cours, décisions de l'enfant (hors git)
   conversations/               historique JSONL de chaque entretien
   retours/                     sondages, propositions, changements choisis
   source/                      dépôt git du jeu Flutter (étiquettes par étape)
