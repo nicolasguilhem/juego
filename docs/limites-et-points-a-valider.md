@@ -58,6 +58,7 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 - La page n'a été exercée automatiquement que dans jsdom (parcours de premier lancement, configuration, vérification, création de projet) ; un essai à la main dans un vrai navigateur reste à faire.
 - Les questions de clarification de la spécification (incohérences levées avec l'enfant) sont couvertes par des tests à LLM scripté ; leur formulation pour un enfant de 10 ans reste à valider avec de vrais enfants.
 - Une question de clarification déjà tranchée n'est écartée par le code que si elle est identique (casse et espaces mis à part) ; si elle est reformulée, seule la consigne donnée au Contrôleur de conformité évite de la reposer.
+- Si l'entretien reformule une case confirmée avec d'autres mots, le code ne peut pas savoir que la règle est la même : la décision liée passe « à revoir ». La priorité entre deux décisions contradictoires et celle du périmètre reposent sur les consignes données aux modèles.
 
 ### Projets sous `/root` : `sbx create` échoue (« failed to run sandbox container »)
 
