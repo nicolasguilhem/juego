@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Role } from "../config.ts";
@@ -50,10 +50,18 @@ export const DESIGN_FINISH_LABEL = "Vérifier et sauvegarder le style";
 
 const foldLabel = (t: string) => t.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
+/** Début commun des libellés des boutons de fin. */
+const FINISH_STEM = "Vérifier et sauvegarder";
+
+/** Vrai si le texte renvoie au bouton de fin (casse et accents ignorés). */
+export function mentionsFinishButton(text: string): boolean {
+  return foldLabel(text).includes(foldLabel(FINISH_STEM));
+}
+
 /** Retire des suggestions celles qui répètent le bouton de fin : il est déjà affiché sous la zone de saisie. */
 export function withoutFinishLabels(replies: string[]): string[] {
   // Correspondance exacte (casse et accents ignorés) : les libellés et leur début commun « Vérifier et sauvegarder ».
-  const stem = foldLabel("Vérifier et sauvegarder");
+  const stem = foldLabel(FINISH_STEM);
   const finish = new Set([stem, ...[SPEC_FINISH_LABEL, DESIGN_FINISH_LABEL].map(foldLabel)]);
   return replies.filter((r) => !finish.has(foldLabel(r)));
 }
@@ -93,6 +101,8 @@ export interface TurnResult {
   /** Vrai quand la réponse du LLM a été remplacée par le texte de repli (Gardien). */
   fallback?: boolean;
   alertAdult?: boolean;
+  /** Pendant une clarification : le LLM indique si le message de l'enfant répond bien à la question posée. */
+  answeredClarification?: boolean;
 }
 
 export const turnSchema = z.object({
@@ -103,6 +113,8 @@ export const turnSchema = z.object({
     .default([]),
   /** Demande hors périmètre ou différée (sons, indices, en ligne…) à ranger dans la boîte à idées. */
   ideaForLater: z.string().nullable().optional(),
+  /** Renseigné seulement pendant une question de clarification : faux si l'enfant ne répond pas à la question. */
+  answeredClarification: z.boolean().optional(),
 });
 
 export function emptySheet(slots: SlotDefinition[]): Sheet {
@@ -150,6 +162,18 @@ export class WorkshopFiles {
 
   appendHistory(iteration: number, entry: Omit<ChatEntry, "at">): void {
     appendFileSync(this.historyPath(iteration), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  }
+
+  /** Remplace la dernière réponse de la fabrique de l'historique (corrigée par le code), en gardant son horodatage. */
+  replaceLastHistory(iteration: number, entry: Omit<ChatEntry, "at">): void {
+    const path = this.historyPath(iteration);
+    const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "");
+    const last = lines.length > 0 ? (JSON.parse(lines[lines.length - 1]!) as ChatEntry) : undefined;
+    if (!last || last.from !== "factory") throw new Error("Le dernier message de l'historique n'est pas une réponse de la fabrique.");
+    lines[lines.length - 1] = JSON.stringify({ ...entry, at: last.at });
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, `${lines.join("\n")}\n`);
+    renameSync(tmp, path);
   }
 
   readHistory(iteration: number): ChatEntry[] {
@@ -258,7 +282,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
 
   ctx.files.writeSheet(sheet);
   ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply, quickReplies });
-  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }) };
+  return { reply, quickReplies, sheet, complete: isComplete(sheet, ctx.slots), ...(outbound.decision === "accept" ? {} : { fallback: true }), ...(turn.answeredClarification === undefined ? {} : { answeredClarification: turn.answeredClarification }) };
 }
 
 export function addIdeaForLater(project: Project, idea: string): void {

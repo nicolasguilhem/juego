@@ -5,7 +5,7 @@ import type { Guardian } from "../guardrails/guardian.ts";
 import type { LlmClient } from "../llm/client.ts";
 import type { Project } from "../storage/projectStore.ts";
 import { sha256 } from "../storage/projectStore.ts";
-import { SPEC_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, isComplete, sheetToText } from "./common.ts";
+import { SPEC_FINISH_LABEL, type SlotDefinition, type TurnResult, WorkshopFiles, archiveInput, interviewTurn, isComplete, mentionsFinishButton, sheetToText } from "./common.ts";
 import { lintSpecification } from "./specLinter.ts";
 
 /** Refus du linter pouvant être réparés sans consommer le budget de tentatives de fond. */
@@ -158,12 +158,13 @@ export class SpecWorkshop {
     const current = clarifications && index >= 0 ? clarifications.items[index] : undefined;
     const next = clarifications && index >= 0 ? clarifications.items[index + 1] : undefined;
     const block = current
-      ? `CLARIFICATION EN COURS (prioritaire sur la consigne de la fiche complète et du bouton) : en relisant les règles, on a trouvé un doute. Tu as posé à l'enfant la question « ${current.question} » (cases concernées : ${current.slots.join(", ") || "aucune précise"}). Son dernier message est sa réponse : mets à jour ces cases avec la règle clarifiée (status "confirmed"), remercie-le en une phrase. ${
+      ? `CLARIFICATION EN COURS (prioritaire sur la consigne de la fiche complète et du bouton) : en relisant les règles, on a trouvé un doute. Tu as posé à l'enfant la question « ${current.question} » (cases concernées : ${current.slots.join(", ") || "aucune précise"}). Renseigne "answeredClarification" : true si son dernier message répond à cette question, false s'il pose une autre question ou parle d'autre chose (dans ce cas ne modifie aucune case et dis seulement que tu as besoin de sa réponse). Si c'est une réponse : mets à jour ces cases avec la règle clarifiée (status "confirmed"), remercie-le en une phrase. ${
           next
             ? `Pose ensuite UNE seule question, avec 2 à 4 quickReplies : « ${next.question} ».`
             : "Dis-lui que c'est réglé et que tu réécris sa fiche maintenant ; ne pose plus aucune question et ne parle pas du bouton."
         }`
       : undefined;
+    const sheetBefore = current ? this.files.readSheet(SPEC_SLOTS) : undefined;
     const result = await interviewTurn(
       {
         project: this.deps.project,
@@ -180,14 +181,30 @@ export class SpecWorkshop {
       kidText,
     );
     if (!clarifications || !current || result.guardian) return result;
-    // La réponse du LLM a été remplacée par le repli du Gardien : la question suivante (ou la conclusion) est posée telle que mémorisée.
-    if (result.fallback) {
-      const reply = next ? next.question : "C'est réglé, je réécris ta fiche maintenant.";
-      const quickReplies = next ? next.answers : [];
-      this.files.appendHistory(state.iteration, { from: "factory", text: reply, quickReplies });
+    const iteration = state.iteration;
+    const say = (reply: string, quickReplies: string[]) => {
+      this.files.replaceLastHistory(iteration, { from: "factory", text: reply, quickReplies });
       result.reply = reply;
       result.quickReplies = quickReplies;
+    };
+    // Sans « true » explicite, le message n'est pas une réponse : la question reste ouverte, la fiche est celle d'avant le tour.
+    if (result.answeredClarification !== true) {
+      if (sheetBefore) this.files.writeSheet(sheetBefore);
+      const explanation = this.oneSentence(result);
+      say(explanation ? `${explanation} ${current.question}` : current.question, current.answers);
+      if (sheetBefore) {
+        result.sheet = sheetBefore;
+        result.complete = isComplete(sheetBefore, SPEC_SLOTS);
+      }
+      this.deps.project.journal({ kind: "specClarificationRepeated", question: current.question });
+      return result;
     }
+    // La question suivante (ou la conclusion) est posée par le code, jamais laissée au LLM.
+    const clean = !result.fallback && !mentionsFinishButton(result.reply);
+    if (next) {
+      if (!clean || !result.reply.includes(next.question)) say(`Merci ! ${next.question}`, next.answers);
+      else say(result.reply, next.answers);
+    } else if (!clean || result.reply.includes("?")) say("C'est réglé, je réécris ta fiche maintenant.", []);
     // Réponse explicite à une question directe : les cases liées sont tranchées.
     current.answer = kidText.trim().slice(0, 500);
     this.writeClarifications(clarifications);
@@ -199,6 +216,13 @@ export class SpecWorkshop {
     this.files.writeSheet(sheet);
     this.deps.project.journal({ kind: "specClarificationAnswered", question: current.question });
     return { ...result, sheet, complete: isComplete(sheet, SPEC_SLOTS), ...(next ? {} : { clarificationsDone: true }) };
+  }
+
+  /** Réponse du LLM à une question de l'enfant sur la clarification : une phrase sans question ni renvoi au bouton, sinon rien. */
+  private oneSentence(result: TurnResult): string | undefined {
+    const text = result.reply.trim();
+    if (result.fallback || text === "" || text.length > 240 || text.includes("?") || mentionsFinishButton(text)) return undefined;
+    return text;
   }
 
   /**
@@ -387,6 +411,19 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
     const first = items[0]!;
     this.files.appendHistory(project.readMeta().state.iteration, { from: "factory", text: first.question, quickReplies: first.answers });
     return items;
+  }
+
+  /**
+   * Bouton de fin cliqué avec une question ouverte : la question est republiée dans la discussion
+   * (sauf si c'est déjà le dernier message) et renvoyée pour l'affichage.
+   */
+  repostOpenClarification(): string | undefined {
+    const open = this.readClarifications()?.items.find((i) => i.answer === undefined);
+    if (!open) return undefined;
+    const iteration = this.deps.project.readMeta().state.iteration;
+    const last = this.files.readHistory(iteration).at(-1);
+    if (!(last?.from === "factory" && last.text.includes(open.question))) this.files.appendHistory(iteration, { from: "factory", text: open.question, quickReplies: open.answers });
+    return open.question;
   }
 
   /** Vrai s'il reste au moins une question posée à l'enfant sans réponse. */

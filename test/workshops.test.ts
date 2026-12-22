@@ -351,7 +351,7 @@ test("rédaction : une incohérence de fond est posée à l'enfant, sa réponse 
     { compliant: false, issues: [{ issue: "L'égalité n'est pas définie.", question: "Si vous finissez à égalité, qui gagne ?", answers: ["Personne", "On rejoue"], slots: ["win"] }] },
     { decision: "accept" }, // question relue par le Gardien
     { decision: "accept" }, // message de l'enfant
-    { reply: "Merci, c'est noté !", quickReplies: [], slotUpdates: [{ slot: "win", value: "égalité : on rejoue", status: "proposed" }] },
+    { reply: "Merci, c'est noté !", quickReplies: [], slotUpdates: [{ slot: "win", value: "égalité : on rejoue", status: "proposed" }], answeredClarification: true },
     { decision: "accept" }, // réponse relue
     { markdown: good },
     { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
@@ -402,7 +402,7 @@ test("rédaction : les suggestions de la question de clarification suivante sont
     { decision: "accept" }, // question 1 relue
     { decision: "accept" }, // question 2 relue
     { decision: "accept" }, // message de l'enfant
-    { reply: "Merci ! Combien de manches ?", quickReplies: ["Une", "Trois"], slotUpdates: [] },
+    { reply: "Merci ! Combien de manches ?", quickReplies: ["Une", "Trois"], slotUpdates: [], answeredClarification: true },
     { decision: "accept" },
   ]);
   const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
@@ -474,4 +474,102 @@ test("suggestions : aucune quand la fiche est complète (fiche du jeu et style)"
     assert.equal(turn.complete, true);
     assert.deepEqual(turn.quickReplies, [], kind);
   }
+});
+
+async function clarifiedWorkshop(script: unknown[]) {
+  const project = await newProject();
+  const good = MASTERMIND.replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const llm = fakeLlm([
+    { markdown: good },
+    { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] },
+    { compliant: false, issues: [
+      { issue: "Égalité ?", question: "Si égalité, qui gagne ?", answers: ["Personne", "On rejoue"], slots: ["win"] },
+      { issue: "Durée ?", question: "Combien de manches ?", answers: ["Une", "Trois"], slots: [] },
+    ] },
+    { decision: "accept" },
+    { decision: "accept" },
+    ...script,
+  ] as never);
+  const workshop = new SpecWorkshop({ project, llm, guardian: new Guardian({ llm }), exampleSpecPath: SPEC });
+  const sheet = workshop.files.readSheet(SPEC_SLOTS);
+  for (const s of SPEC_SLOTS) sheet.slots[s.id] = { value: "ok", status: "confirmed" };
+  workshop.files.writeSheet(sheet);
+  const first = await workshop.draft(undefined, undefined, { askChild: true });
+  assert.ok(!first.ok && first.clarifications?.length === 2);
+  return workshop;
+}
+
+test("clarification : la question suivante est rétablie par le code si le LLM l'oublie", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci ! Ta fiche est complète : touche le bouton « Vérifier et sauvegarder la fiche du jeu ».", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("On rejoue");
+  assert.match(turn.reply, /Combien de manches \?$/);
+  assert.doesNotMatch(turn.reply, /Vérifier et sauvegarder/);
+  assert.deepEqual(turn.quickReplies, ["Une", "Trois"]);
+  const last = workshop.files.readHistory(0).at(-1)!;
+  assert.equal(last.text, turn.reply);
+  assert.deepEqual(last.quickReplies, ["Une", "Trois"]);
+});
+
+test("clarification : un message qui ne répond pas laisse la question ouverte et la redemande", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Une égalité, c'est quand les deux joueurs ont le même score.", quickReplies: [], slotUpdates: [{ slot: "win", value: "modifié à tort", status: "confirmed" }], answeredClarification: false },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("tu as encore une question ?");
+  assert.equal(turn.reply, "Une égalité, c'est quand les deux joueurs ont le même score. Si égalité, qui gagne ?");
+  assert.deepEqual(turn.quickReplies, ["Personne", "On rejoue"]);
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
+  assert.equal(workshop.files.readHistory(0).at(-1)!.text, turn.reply);
+  assert.equal(workshop.files.readSheet(SPEC_SLOTS).slots.win!.value, "ok", "la fiche n'est pas modifiée par un message qui n'est pas une réponse");
+});
+
+test("clarification : sans answeredClarification explicite, le message n'est pas une réponse", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Pose-moi ta question !", quickReplies: [], slotUpdates: [] },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("c'est quoi une égalité");
+  assert.match(turn.reply, /Si égalité, qui gagne \?$/);
+  assert.equal(workshop.readClarifications()!.items[0]!.answer, undefined);
+});
+
+test("clarification : une question reformulée par le LLM n'est pas doublée", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Super ! Et combien de manches voulez-vous jouer ?", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+  ]);
+  const turn = await workshop.message("On rejoue");
+  assert.equal(turn.reply, "Merci ! Combien de manches ?");
+});
+
+test("clarification : la dernière réponse ne renvoie ni au bouton ni à une question", async () => {
+  const workshop = await clarifiedWorkshop([
+    { decision: "accept" },
+    { reply: "Merci !", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+    { decision: "accept" },
+    { reply: "Merci ! Touche « Vérifier et sauvegarder la fiche du jeu ».", quickReplies: [], slotUpdates: [], answeredClarification: true },
+    { decision: "accept" },
+  ]);
+  await workshop.message("On rejoue");
+  const turn = await workshop.message("Trois");
+  assert.equal(turn.reply, "C'est réglé, je réécris ta fiche maintenant.");
+  assert.equal(workshop.files.readHistory(0).at(-1)!.text, turn.reply);
+});
+
+test("clarification : le bouton de fin republie la question ouverte dans la discussion", async () => {
+  const workshop = await clarifiedWorkshop([]);
+  workshop.files.appendHistory(0, { from: "kid", text: "salut" });
+  workshop.files.appendHistory(0, { from: "factory", text: "Bonjour !", quickReplies: [] });
+  assert.equal(workshop.repostOpenClarification(), "Si égalité, qui gagne ?");
+  assert.equal(workshop.files.readHistory(0).at(-1)!.text, "Si égalité, qui gagne ?");
+  workshop.repostOpenClarification();
+  assert.equal(workshop.files.readHistory(0).filter((e) => e.text === "Si égalité, qui gagne ?").length, 2, "pas de doublon consécutif");
 });
