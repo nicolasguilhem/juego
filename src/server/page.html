@@ -293,9 +293,10 @@
     <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
     <div class="actions" id="actions">
       <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
+      <p id="web-play" hidden>Jouer sur un autre appareil :<br><a id="web-link" target="_blank" rel="noopener"></a></p>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
-    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
+    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer la version web</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -613,10 +614,12 @@
     renderActions(project);
     updateHeader();
     renderGameParent();
+    $("web-play").hidden = true;
     if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
     snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
+    if (snapshot.webUrl) { $("web-link").href = $("web-link").textContent = snapshot.webUrl; $("web-play").hidden = false; }
     $("now").textContent = NOW[phase] ?? "";
     if (isSpecChat(phase) || phase === "designInterview") {
             renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
@@ -826,6 +829,14 @@
   $("back").addEventListener("click", goHome);
   $("title").addEventListener("click", goHome);
   $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
+  $("game-web").addEventListener("click", async () => {
+    const button = $("game-web"), slug = currentSlug();
+    $("game-parent-error").textContent = "";
+    button.disabled = true; button.textContent = "Préparation en cours…";
+    try { await api(`/api/parent/projets/${encodeURIComponent(slug)}/web`, {}, 1800000); await refresh(); }
+    catch (e) { $("game-parent-error").textContent = e.message; }
+    finally { button.disabled = false; button.textContent = "Préparer la version web"; }
+  });
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
     if (!p || !confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
@@ -896,6 +907,8 @@
     $("game-resume").hidden = p.phase !== "needsAdult";
     $("game-resume").disabled = p.running;
     $("game-delete").disabled = p.running;
+    $("game-web").hidden = !["playtest", "feedback", "done"].includes(p.phase);
+    $("game-web").disabled = p.running;
   }
 
   async function showView(view) {

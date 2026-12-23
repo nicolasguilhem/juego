@@ -10,6 +10,7 @@ import { BusyError, Factory } from "../factory.ts";
 import { lexiconCheck } from "../guardrails/guardian.ts";
 import { NodeCommandRunner } from "../process/runner.ts";
 import type { ProgressEvent } from "../progress/events.ts";
+import { createGamesServer } from "./games.ts";
 import { ParentAuth, ParentAuthError } from "./parentAuth.ts";
 
 const PAGE_PATH = join(dirname(fileURLToPath(import.meta.url)), "page.html");
@@ -25,6 +26,8 @@ const MAX_BODY = 64 * 1024;
 export interface ServerOptions {
   /** Ouvre l'interface aux autres appareils du réseau local. */
   lan?: boolean;
+  /** Port des versions web des jeux ; par défaut le port de l'interface + 1. */
+  gamesPort?: number;
   /** Code parent ; par défaut `~/.juego/parent.json`. */
   auth?: ParentAuth;
   /** Fichier de configuration modifiable depuis l'espace parent. */
@@ -134,7 +137,7 @@ export function startServer(
           return res.end(readFileSync(path));
         }
         if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
-        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug) });
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), webUrl: webUrl(slug, req) });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
@@ -249,6 +252,16 @@ export function startServer(
         if (parts[3] === "corriger") return { body: await need().specRepair(slug) };
         return { body: need().specRejectedDraft(slug) ?? { markdown: null, issues: [] } };
       }
+      if (parts[2] === "web") {
+        running.add(slug);
+        try {
+          const result = await need().prepareWeb(slug);
+          if (!result.ok) throw new HttpError(503, `La version web n'a pas pu être construite.\n${result.log.slice(-600)}`);
+          return { body: { ok: true } };
+        } finally {
+          running.delete(slug);
+        }
+      }
       if (parts[2] === "supprimer") {
         need().store.remove(slug);
         return { body: { ok: true } };
@@ -267,18 +280,47 @@ export function startServer(
     return status;
   }
 
-  return new Promise((resolve) =>
-    server.listen(port, options.lan ? "0.0.0.0" : "127.0.0.1", () =>
-      resolve({
-        close: () =>
-          new Promise<void>((done) => {
-            for (const client of clients) client.end();
-            server.close(() => done());
-            server.closeAllConnections();
-          }),
-      }),
-    ),
+  const gamesPort = options.gamesPort ?? port + 1;
+  const host = options.lan ? "0.0.0.0" : "127.0.0.1";
+  const games = createGamesServer(
+    (slug) => factory?.webDir(slug),
+    (name) => isLocalHost(name, gamesPort, options.lan ? lanAddresses() : []),
   );
+  let gamesListening = false;
+
+  /** Adresse à ouvrir pour jouer dans le navigateur ; en réseau local, une adresse joignable des autres appareils. */
+  function webUrl(slug: string, req: IncomingMessage): string | undefined {
+    if (!gamesListening || !factory?.webDir(slug)) return undefined;
+    const asked = String(req.headers.host).split(":")[0]!;
+    const lan = options.lan ? lanAddresses().sort((a, b) => Number(b.startsWith("192.168.")) - Number(a.startsWith("192.168."))) : [];
+    const name = lan.includes(asked) ? asked : (lan[0] ?? "127.0.0.1");
+    return `http://${name}:${gamesPort}/${slug}/`;
+  }
+
+  return new Promise((resolve) => {
+    const ready = () =>
+      server.listen(port, host, () =>
+        resolve({
+          close: () =>
+            new Promise<void>((done) => {
+              for (const client of clients) client.end();
+              games.close();
+              games.closeAllConnections();
+              server.close(() => done());
+              server.closeAllConnections();
+            }),
+        }),
+      );
+    // Port des jeux occupé : l'interface démarre quand même, sans lien pour jouer dans le navigateur.
+    games.once("error", (error) => {
+      console.log(`Jeux dans le navigateur indisponibles (port ${gamesPort}) : ${error.message}`);
+      ready();
+    });
+    games.listen(gamesPort, host, () => {
+      gamesListening = true;
+      ready();
+    });
+  });
 }
 
 class HttpError extends Error {

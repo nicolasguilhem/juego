@@ -5,7 +5,7 @@ import { type FactoryConfig, providerById } from "./config.ts";
 import { type FactoryEvent, transition } from "./domain/factoryState.ts";
 import { Guardian } from "./guardrails/guardian.ts";
 import { Budget, type FetchLike, LlmClient } from "./llm/client.ts";
-import { HostBuilder, GameLauncher } from "./pipeline/builder.ts";
+import { HostBuilder, GameLauncher, WebBuilder, webBuildDir } from "./pipeline/builder.ts";
 import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts";
 import { PointLedger } from "./pipeline/ledger.ts";
 import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
@@ -460,7 +460,22 @@ export class Factory {
     }
     this.applyEvent(project, { type: "buildSucceeded" });
     this.bus.emitProgress({ type: "buildReady", path: build.executable });
+    // Un échec de la version web ne remet pas en cause le jeu construit : il est consigné au journal.
+    await this.prepareWeb(meta.slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
     return { status: "ready", executable: build.executable };
+  }
+
+  /** Construit la version web de la dernière version du jeu. */
+  async prepareWeb(slug: string): Promise<{ ok: boolean; log: string }> {
+    const project = this.store.open(slug);
+    const last = project.readMeta().builds.at(-1);
+    if (!last) throw new Error("Aucune version construite pour ce projet.");
+    return new WebBuilder(this.runner, this.config.flutter.command).build(project, last.iteration, last.commit);
+  }
+
+  /** Dossier de la version web à servir, s'il existe. */
+  webDir(slug: string): string | undefined {
+    return this.store.list().includes(slug) ? webBuildDir(this.store.open(slug)) : undefined;
   }
 
   /** Lance la dernière version construite ; à la fermeture, juego passe au sondage. */

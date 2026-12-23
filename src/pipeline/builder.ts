@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CommandRunner, runChecked } from "../process/runner.ts";
@@ -90,6 +90,76 @@ export class HostBuilder {
     project.journal({ kind: "build", iteration, platform, executable, commit });
     return { ok: true, outputDir, executable, log: logs.slice(-50).join("\n") };
   }
+}
+
+/** Dernière version web disponible d'un projet, s'il y en a une. */
+export function webBuildDir(project: Project): string | undefined {
+  return [...project.readMeta().builds]
+    .reverse()
+    .map((b) => join(project.buildsDir, `v${b.iteration}`, "web"))
+    .find((dir) => existsSync(join(dir, "index.html")));
+}
+
+/**
+ * Construit la version web d'une révision déjà construite pour l'ordinateur. La
+ * plateforme web et la police sont ajoutées dans un clone temporaire : le dépôt
+ * du jeu ne change pas.
+ */
+export class WebBuilder {
+  constructor(
+    private readonly runner: CommandRunner,
+    private readonly flutterCommand: string,
+  ) {}
+
+  async build(project: Project, iteration: number, commit: string): Promise<{ ok: boolean; log: string }> {
+    const workDir = mkdtempSync(join(tmpdir(), "juego-web-"));
+    const logs: string[] = [];
+    try {
+      const meta = project.readMeta();
+      const cwd = join(workDir, "jeu");
+      await runChecked(this.runner, "git", ["clone", "--quiet", project.sourceDir, cwd]);
+      await runChecked(this.runner, "git", ["-C", cwd, "checkout", "--quiet", commit]);
+      const collect = (line: string) => void logs.push(line);
+      const flutter = async (args: string[]) => {
+        const result = await this.runner.run(this.flutterCommand, args, { cwd, onStdoutLine: collect, onStderrLine: collect, timeoutMs: 30 * 60_000 });
+        if (result.exitCode !== 0) throw new Error(`flutter ${args[0]} a échoué.`);
+        return result;
+      };
+      await flutter(["create", "--platforms", "web", "--project-name", meta.dartPackage, "--empty", "--no-pub", cwd]);
+      const version = await flutter(["--version", "--machine"]);
+      embedRoboto(cwd, (JSON.parse(version.stdout.slice(version.stdout.indexOf("{"))) as { flutterRoot: string }).flutterRoot);
+      await flutter(["pub", "get"]);
+      await flutter(["build", "web", "--release", "--no-web-resources-cdn", "--base-href", `/${meta.slug}/`]);
+      const bundle = join(cwd, "build", "web");
+      if (!existsSync(join(bundle, "index.html"))) throw new Error("Dossier de build web introuvable.");
+      const outputDir = join(project.buildsDir, `v${iteration}`, "web");
+      // Copie à côté puis renommage : une version incomplète n'est jamais servie.
+      rmSync(`${outputDir}.tmp`, { recursive: true, force: true });
+      mkdirSync(join(project.buildsDir, `v${iteration}`), { recursive: true });
+      cpSync(bundle, `${outputDir}.tmp`, { recursive: true });
+      rmSync(outputDir, { recursive: true, force: true });
+      renameSync(`${outputDir}.tmp`, outputDir);
+      project.journal({ kind: "webBuild", iteration, ok: true });
+      return { ok: true, log: logs.slice(-50).join("\n") };
+    } catch (error) {
+      const log = [...logs.slice(-200), (error as Error).message].join("\n");
+      project.journal({ kind: "webBuild", iteration, ok: false, log });
+      return { ok: false, log };
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/** Sans police embarquée, Flutter web télécharge Roboto sur Internet : sans elle, les textes manqueraient. */
+function embedRoboto(cwd: string, flutterRoot: string): void {
+  const source = join(realpathSync(flutterRoot), "bin", "cache", "artifacts", "material_fonts");
+  const fonts = ["Roboto-Regular.ttf", "Roboto-Medium.ttf", "Roboto-Bold.ttf"];
+  mkdirSync(join(cwd, "web_fonts"), { recursive: true });
+  for (const font of fonts) cpSync(join(source, font), join(cwd, "web_fonts", font));
+  const path = join(cwd, "pubspec.yaml");
+  const declaration = ["flutter:", "  fonts:", "    - family: Roboto", "      fonts:", "        - asset: web_fonts/Roboto-Regular.ttf", "        - asset: web_fonts/Roboto-Medium.ttf", "          weight: 500", "        - asset: web_fonts/Roboto-Bold.ttf", "          weight: 700"].join("\n");
+  writeFileSync(path, readFileSync(path, "utf8").replace(/^flutter:[ \t]*$/m, declaration));
 }
 
 /** Lance le jeu et attend sa fermeture ; la sortie d'erreur est gardée pour les retours de l'enfant. */
