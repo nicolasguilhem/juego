@@ -8,7 +8,7 @@ import { Factory } from "../src/factory.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { Fabrication } from "../src/pipeline/fabrication.ts";
 import { SPEC_SLOTS } from "../src/workshops/specWorkshop.ts";
-import type { PlanStep } from "../src/pipeline/plan.ts";
+import { type PlanStep, deltaPlan } from "../src/pipeline/plan.ts";
 import type { ReviewContext, TestReviewer } from "../src/pipeline/testReviewer.ts";
 import { SandboxVerifier } from "../src/pipeline/verifier.ts";
 import { Git } from "../src/process/git.ts";
@@ -554,4 +554,128 @@ test("brouillon : un essai refusé par les contrôles ne remplace pas le dernier
   assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
   assert.deepEqual(contents, ["int f() => 1;\n", "int f() => 1;\n"]);
   assert.match(prompts[2]!, /n'y est pas/);
+});
+
+/** Une première version dont le test du noyau est verrouillé, puis les étapes d'amélioration jouées par `improve`. */
+async function improvement(improve: (dir: string) => void, reviewer?: TestReviewer) {
+  let call = 0;
+  const context = await setup(
+    {
+      agent: ({ dir }) => {
+        if (call++ === 0) write(dir, "test/core/old_test.dart", "// piste de 50 cases\nvoid main() {}\n");
+        else improve(dir);
+      },
+      verify: () => verifyOutput({ test: 1 }),
+    },
+    [{ decision: "accept" }],
+    reviewer,
+  );
+  assert.equal((await context.fabrication.runStep(STEP_TESTS)).ok, true);
+  return context;
+}
+
+test("amélioration qui change une règle : le test périmé est mis à jour, relu puis reverrouillé", async () => {
+  const { project, fabrication, reviews } = await improvement((dir) => write(dir, "test/core/old_test.dart", "// piste de 40 cases\nvoid main() {}\n"));
+  const before = project.readMeta().lockedFiles["test/core/old_test.dart"];
+  const outcome = await fabrication.runStep(deltaPlan(["[rule] Piste de 40 cases."], 2)[0]!);
+  assert.equal(outcome.ok, true);
+  const after = project.readMeta().lockedFiles["test/core/old_test.dart"];
+  assert.ok(after);
+  assert.notEqual(after, before);
+  assert.equal(reviews.filter((p) => p === "test/core/old_test.dart").length, 2);
+});
+
+test("amélioration qui change une règle : un test périmé supprimé est relu et son verrou disparaît", async () => {
+  const { project, fabrication, reviews } = await improvement((dir) => {
+    rmSync(join(dir, "test/core/old_test.dart"));
+    write(dir, "test/core/new_test.dart", "void main() {}\n");
+  });
+  assert.equal((await fabrication.runStep(deltaPlan(["[rule] Piste de 40 cases."], 2)[0]!)).ok, true);
+  assert.deepEqual(Object.keys(project.readMeta().lockedFiles).filter((f) => f.startsWith("test/core/")), ["test/core/new_test.dart"]);
+  assert.ok(reviews.includes("test/core/new_test.dart"));
+});
+
+test("amélioration sans changement de règle : les tests restent verrouillés", async () => {
+  const { project, fabrication } = await improvement((dir) => write(dir, "test/core/old_test.dart", "// modifié\nvoid main() {}\n"));
+  assert.equal((await fabrication.runStep(deltaPlan(["[visual] Boutons plus grands."], 2)[0]!)).ok, false);
+  assert.match(String(project.readJournal().find((e) => e.kind === "attemptRejected")?.feedback), /lockedFileModified/);
+});
+
+test("test verrouillé contraire à la spécification : arrêt immédiat avec un message clair", async () => {
+  let reviews = 0;
+  const locked: string[][] = [];
+  const { project, fabrication } = await improvement((dir) => write(dir, "test/core/new_test.dart", "void main() {}\n"), {
+    review: async (_spec, _tests, context) => {
+      locked.push(context?.lockedTests ?? []);
+      if (reviews++ === 0) return { compliant: true, issues: [], outOfScope: [] };
+      return { compliant: false, issues: ["old_test.dart attend 50 cases"], outOfScope: [], lockedContradictions: ["test/core/old_test.dart"] };
+    },
+  });
+  const outcome = await fabrication.runStep(deltaPlan(["[visual] Boutons plus grands."], 2)[0]!);
+  assert.equal(outcome.ok, false);
+  if (outcome.ok) return;
+  assert.equal(outcome.attempts, 1);
+  assert.match(outcome.report, /verrouillé.*contredit/);
+  assert.match(outcome.report, /test\/core\/old_test\.dart/);
+  assert.deepEqual(locked.at(-1), ["test/core/old_test.dart"]);
+  assert.equal(project.readJournal().filter((e) => e.kind === "agentRun").length, 2);
+});
+
+test("tests déverrouillés : le relecteur reçoit les anciennes versions des tests modifiés ou supprimés", async () => {
+  const contexts: ReviewContext[] = [];
+  const reviewer: TestReviewer = {
+    review: async (_spec, _tests, context) => {
+      contexts.push(context ?? {});
+      return { compliant: true, issues: [], outOfScope: [] };
+    },
+  };
+  const { fabrication } = await improvement((dir) => {
+    rmSync(join(dir, "test/core/old_test.dart"));
+    write(dir, "test/core/new_test.dart", "void main() {}\n");
+  }, reviewer);
+  assert.equal((await fabrication.runStep(deltaPlan(["[rule] Piste de 40 cases."], 2)[0]!)).ok, true);
+  const previous = contexts.at(-1)!.previousTests!;
+  assert.deepEqual(previous.map((f) => f.path), ["test/core/old_test.dart"]);
+  assert.match(previous[0]!.content, /piste de 50 cases/);
+});
+
+test("amélioration sans effet sur le noyau : l'étape des tests passe sans modification", async () => {
+  for (const change of ["[visual] Boutons plus grands.", "[rule] Un bouton pour rejouer."]) {
+    const { project, fabrication } = await improvement(() => {});
+    const before = project.readMeta().lockedFiles["test/core/old_test.dart"];
+    const outcome = await fabrication.runStep(deltaPlan([change], 2)[0]!);
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+    assert.equal(project.readMeta().lockedFiles["test/core/old_test.dart"], before);
+  }
+});
+
+test("test contesté corrigé par un adulte : la reprise prend sa nouvelle empreinte", async () => {
+  let reviews = 0;
+  const { project, fabrication } = await improvement((dir) => write(dir, "test/core/new_test.dart", "void main() {}\n"), {
+    review: async () =>
+      ++reviews === 2
+        ? { compliant: false, issues: ["old_test.dart attend 50 cases"], outOfScope: [], lockedContradictions: ["test/core/old_test.dart"] }
+        : { compliant: true, issues: [], outOfScope: [] },
+  });
+  const step = deltaPlan(["[visual] Boutons plus grands."], 2)[0]!;
+  const blocked = await fabrication.runStep(step);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.match(blocked.report, /git commit/);
+
+  write(project.sourceDir, "test/core/old_test.dart", "// corrigé par un adulte\nvoid main() {}\n");
+  await new Git(new NodeCommandRunner(), project.sourceDir).commitAll("Correction d'un test");
+  const outcome = await fabrication.runStep(step);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.ok(project.readJournal().some((e) => e.kind === "relockedByAdult"));
+  assert.deepEqual(project.readMeta().contestedTests, []);
+});
+
+test("relecteur : les anciens tests sont transmis avec la consigne de ne rien perdre", async () => {
+  const { LlmTestReviewer } = await import("../src/pipeline/testReviewer.ts");
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const reviewer = new LlmTestReviewer(fakeLlm([{ compliant: true, issues: [] }], calls));
+  await reviewer.review("spec", [], { previousTests: [{ path: "test/core/old_test.dart", content: "expect(a, 50);" }] });
+  const messages = calls[0]!.messages as Array<{ content: string }>;
+  assert.match(messages[0]!.content, /\(E\) Seulement si une section <anciens_tests>/);
+  assert.match(messages[1]!.content, /<anciens_tests>\n--- test\/core\/old_test\.dart\nexpect\(a, 50\);/);
 });

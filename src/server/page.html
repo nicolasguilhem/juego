@@ -925,7 +925,7 @@
     surveyRequests.set(slug, "apply");
     renderSurveyState();
     api(`/api/projets/${encodeURIComponent(slug)}/retours/choix`, { ids })
-      .then((result) => (result.ok ? "" : result.issues[0]), (e) => e.message)
+      .then((result) => (result.ok ? "" : result.kidMessage), (e) => e.message)
       .then((message) => finishSurveyRequest(slug, message));
   }
 

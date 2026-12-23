@@ -8,6 +8,7 @@ import { sha256 } from "../storage/projectStore.ts";
 import { addIdeaForLater, archiveInput } from "./common.ts";
 import { DESIGN_SLOTS, type DesignWorkshop } from "./designWorkshop.ts";
 import { lintSpecification } from "./specLinter.ts";
+import { exampleIssue, wrongExamples } from "./specWorkshop.ts";
 
 export const surveySchema = z.object({
   /** De 1 (pas aimé) à 5 (adoré), choisi avec des smileys. */
@@ -44,6 +45,11 @@ export interface Proposal {
   change: string;
   styleUpdate?: { slot: string; value: string } | null;
 }
+
+/** Montré à l'enfant quand ses idées n'ont pas pu être intégrées ; le détail reste dans le journal, pour l'adulte. */
+const APPLY_FAILED = "Je n'arrive pas à ajouter cette idée pour l'instant. Essaie d'en cocher moins, raconte-la autrement, ou demande à un adulte.";
+
+export type ApplyResult = { ok: true; changes: string[] } | { ok: false; kidMessage: string; issues: string[] };
 
 export class FeedbackWorkshop {
   constructor(
@@ -126,11 +132,17 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
    * et design versionnés), puis renvoie la liste des changements pour le
    * plan d'amélioration de la phase 5.
    */
-  async applyChoices(ids: string[]): Promise<{ ok: true; changes: string[] } | { ok: false; issues: string[] }> {
+  async applyChoices(ids: string[]): Promise<ApplyResult> {
     const { project, llm } = this.deps;
     const chosen = this.readProposals().filter((p) => ids.includes(p.id));
-    if (chosen.length === 0) return { ok: false, issues: ["Aucune proposition choisie."] };
+    if (chosen.length === 0) return { ok: false, kidMessage: "Coche au moins une idée.", issues: ["Aucune proposition choisie."] };
 
+    const rejected = (issues: string[]): ApplyResult => {
+      project.journal({ kind: "feedbackRejected", issues });
+      return { ok: false, kidMessage: APPLY_FAILED, issues };
+    };
+    // Écrite seulement quand tout a réussi : une règle refusée ne doit pas rester dans la spécification.
+    let specification: string | undefined;
     const ruleChanges = chosen.filter((p) => p.kind === "rule");
     if (ruleChanges.length > 0) {
       const spec = readFileSync(project.specificationPath, "utf8");
@@ -141,32 +153,50 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
         { role: "user" as const, content: `<specification>\n${spec}\n</specification>\n<changements>\n${ruleChanges.map((c) => `- ${c.change}`).join("\n")}\n</changements>` },
       ];
       let updated = await llm.chatJson("specWriter", base, schema);
-      let issues = lintSpecification(updated.markdown).map((i) => i.detail);
+      // Mêmes contrôles qu'à la première rédaction : la forme, puis le recalcul des exemples.
+      const check = async (markdown: string) => {
+        const lint = lintSpecification(markdown).map((i) => i.detail);
+        return lint.length > 0 ? lint : (await wrongExamples(llm, markdown)).map(exampleIssue);
+      };
+      let issues = await check(updated.markdown);
       for (let retry = 0; retry < 2 && issues.length > 0; retry++) {
         updated = await llm.chatJson("specWriter", [
           ...base,
           { role: "assistant" as const, content: JSON.stringify({ markdown: updated.markdown }) },
           { role: "user" as const, content: `Le contrôle automatique refuse cette version. Corrige tout et renvoie la spécification complète :\n${issues.map((i) => `- ${i}`).join("\n")}` },
         ], schema);
-        issues = lintSpecification(updated.markdown).map((i) => i.detail);
+        issues = await check(updated.markdown);
       }
-      if (issues.length > 0) return { ok: false, issues };
-      archiveInput(project, project.specificationPath, "specification");
-      writeFileSync(project.specificationPath, updated.markdown);
-      project.updateMeta((m) => ({ ...m, inputs: { ...m.inputs, specificationSha256: sha256(updated.markdown) } }));
+      if (issues.length > 0) return rejected(issues);
+      specification = updated.markdown;
     }
 
     const visual = chosen.filter((p) => p.kind === "visual" && p.styleUpdate);
     if (visual.length > 0) {
       const files = this.deps.design.files;
       const sheet = files.readSheet(DESIGN_SLOTS);
+      const previousSheet = structuredClone(sheet);
       for (const p of visual) {
         if (p.styleUpdate && sheet.slots[p.styleUpdate.slot]) sheet.slots[p.styleUpdate.slot] = { value: p.styleUpdate.value, status: "confirmed" };
       }
       files.writeSheet(sheet);
-      const drafted = await this.deps.design.draft();
-      if (!drafted.ok) return { ok: false, issues: drafted.issues };
-      await this.deps.design.applyToSource();
+      let applied = false;
+      try {
+        const drafted = await this.deps.design.draft(specification);
+        if (!drafted.ok) return rejected(drafted.issues);
+        await this.deps.design.applyToSource();
+        applied = true;
+      } finally {
+        // Sinon le style refusé reviendrait à la prochaine maquette, même décoché.
+        if (!applied) files.writeSheet(previousSheet);
+      }
+    }
+
+    if (specification !== undefined) {
+      const markdown = specification;
+      archiveInput(project, project.specificationPath, "specification");
+      writeFileSync(project.specificationPath, markdown);
+      project.updateMeta((m) => ({ ...m, inputs: { ...m.inputs, specificationSha256: sha256(markdown) } }));
     }
 
     await project.inputsGit.commitAll(`Retours de l'enfant intégrés (itération ${project.readMeta().state.iteration})`);

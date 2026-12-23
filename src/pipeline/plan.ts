@@ -22,6 +22,10 @@ export interface PlanStep {
   criteria: StepCriteria;
   /** Après validation, ces dossiers de tests sont verrouillés (empreintes). */
   lockTestsUnder?: string;
+  /** Les tests verrouillés sous `lockTestsUnder` sont modifiables pendant cette étape, puis reverrouillés après relecture. */
+  updatesLockedTests?: boolean;
+  /** L'agent peut légitimement ne rien modifier ; les contrôles s'appliquent quand même à l'existant. */
+  allowNoChange?: boolean;
   /** Les tests produits doivent être relus par le Contrôleur de conformité contre la spec. */
   reviewTestsAgainstSpec?: boolean;
   /** Une règle ambiguë relevée par la relecture est demandée à l'enfant (avant tout verrouillage). */
@@ -122,6 +126,8 @@ Ajoute les tests d'interface correspondants.`,
 /** Plan d'une itération d'amélioration : nouveaux tests verrouillés, puis implémentation du delta. */
 export function deltaPlan(changes: string[], iteration: number): PlanStep[] {
   const list = changes.map((c, i) => `${i + 1}. ${c}`).join("\n");
+  // Seul un changement de règle réécrit la spécification : les anciens exemples peuvent alors être périmés.
+  const rulesChanged = changes.some((c) => c.startsWith("[rule]"));
   return [
     {
       id: `delta${iteration}-tests`,
@@ -131,9 +137,15 @@ export function deltaPlan(changes: string[], iteration: number): PlanStep[] {
       prompt: `${COMMON}
 Itération ${iteration}. La spécification a changé. Changements choisis par l'enfant :
 ${list}
-Si des règles du noyau changent, ajoute dans un NOUVEAU fichier de test/core/ les tests correspondant aux nouveaux exemples de la spécification. Sinon, ne fais rien dans test/core/.`,
+${
+        rulesChanged
+          ? "Les tests de test/core/ sont déverrouillés pour cette étape. Mets à jour tous ceux que la nouvelle spécification contredit et ajoute les tests de ses nouveaux exemples. Ne supprime et n'affaiblis aucune vérification encore valable. Les tests qui attendent les nouvelles règles peuvent échouer tant qu'elles ne sont pas implémentées."
+          : "Si des règles du noyau changent, ajoute dans un NOUVEAU fichier de test/core/ les tests correspondant aux nouveaux exemples de la spécification. Sinon, ne fais rien dans test/core/."
+      }`,
       criteria: { analyze: true, tests: "compile" },
       lockTestsUnder: "test/core/",
+      updatesLockedTests: rulesChanged,
+      allowNoChange: true,
       reviewTestsAgainstSpec: true,
     },
     {

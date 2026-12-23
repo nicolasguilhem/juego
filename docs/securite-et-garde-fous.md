@@ -19,7 +19,7 @@ Sur l'hôte, juego :
 | Contrôle | Effet |
 |---|---|
 | Zones modifiables | L'agent ne modifie que `lib/` et `test/` |
-| Verrous par empreinte | `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, `.gitignore`, `lib/main.dart`, le thème généré, le test d'architecture, le dossier de plateforme et les tests du noyau validés |
+| Verrous par empreinte | `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, `.gitignore`, `lib/main.dart`, le thème généré, le test d'architecture, le dossier de plateforme et les tests du noyau validés (déverrouillés seulement pour les mettre à jour quand une amélioration change une règle, puis relus, comparés à leurs anciennes versions et reverrouillés ; un adulte peut aussi corriger un test que la relecture a signalé) |
 | Dépendances | Liste blanche de l'architecture, aucune source git ou locale, pas de `dependency_overrides` |
 | Imports | Couches ui → game → core, `lib/core` en Dart pur |
 | API interdites | Images bitmap, réseau, canaux natifs, polices externes |

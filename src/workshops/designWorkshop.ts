@@ -137,7 +137,7 @@ export class DesignWorkshop {
   }
 
   /** Produit design-tokens.json (déterministe), design.md (LLM relu par le Gardien) et les maquettes. */
-  async draft(): Promise<{ ok: true; tokens: DesignTokens } | { ok: false; issues: string[] }> {
+  async draft(specification?: string): Promise<{ ok: true; tokens: DesignTokens } | { ok: false; issues: string[] }> {
     const { project, llm, guardian } = this.deps;
     const sheet = this.files.readSheet(DESIGN_SLOTS);
     const value = (id: string) => sheet.slots[id]?.value ?? "";
@@ -147,7 +147,7 @@ export class DesignWorkshop {
     } catch (error) {
       return { ok: false, issues: [(error as Error).message] };
     }
-    const spec = existsSync(project.specificationPath) ? readFileSync(project.specificationPath, "utf8") : "";
+    const spec = specification ?? (existsSync(project.specificationPath) ? readFileSync(project.specificationPath, "utf8") : "");
     const notes = await llm.chatJson("designer", [
       { role: "system", content: "Rédige design.md en Markdown, en français : ambiance, identité (nom, icône), règles de mise en page du plateau propres à ce jeu, ton des textes. Ne redéfinis ni les couleurs ni les jetons (fournis par juego), n'ajoute ni image ni police externe. Réponds en JSON : {\"markdown\": \"...\"}" },
       { role: "user", content: `<fiche_de_style>\n${sheetToText(sheet, DESIGN_SLOTS)}\n</fiche_de_style>\n<jetons>\n${JSON.stringify(tokens)}\n</jetons>\n<specification>\n${spec}\n</specification>` },
