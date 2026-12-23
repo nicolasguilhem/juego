@@ -59,6 +59,36 @@ test("les chaînes affichées en dur sont refusées, les interpolations accepté
   assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('$score')\nText('${l10n.title}')\nText('42')").length, 0);
 });
 
+test("interpolations contenant des apostrophes : acceptées, sauf texte écrit en dur à l'intérieur", () => {
+  const ok = "label: '${l10n.turnLabel(name)}. ${l10n.horses('$a', '$b')}${d == null ? '' : '. ${l10n.die('$d')}'}',";
+  assert.deepEqual(checkHardcodedStrings("lib/ui/a.dart", ok), []);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('${won ? 'Gagné' : l10n.lost}')").length, 1);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('${l10n.die('$d')} points')").length, 1);
+});
+
+test("texte en dur après une variable et un échappement ou une interpolation : refusé", () => {
+  for (const code of [String.raw`Text("$score\nBravo")`, String.raw`Text("$a\tPoints")`, "Text('$score${x}Bravo')", String.raw`Text('\$score')`, String.raw`Text('\u0042ravo')`])
+    assert.equal(checkHardcodedStrings("lib/ui/a.dart", code).length, 1, code);
+  assert.deepEqual(checkHardcodedStrings("lib/ui/a.dart", String.raw`Text('$a\n$b\u00a0: \u{1F600}')`), []);
+});
+
+test("chaînes d'interpolation jamais affichées : acceptées", () => {
+  for (const code of [
+    `Text('\${colors["red"]}')`,
+    "Text('${state == 'won' ? l10n.won : l10n.lost}')",
+    "Text('${'won' != state}')",
+    "Text('${DateFormat('dd/MM/yyyy').format(d)}')",
+    "Text('${a.split(r'\\')}')\nfinal k = Key('cell');",
+  ])
+    assert.deepEqual(checkHardcodedStrings("lib/ui/a.dart", code), [], code);
+  for (const code of ["Text('${name ?? 'Joueur'}')", "Text('${['Oui', 'Non'][i]}')", "Text('${a.replaceAll('_', 'et')}')"])
+    assert.equal(checkHardcodedStrings("lib/ui/a.dart", code).length, 1, code);
+});
+
+test("chaîne à triples guillemets : extrait sans guillemets parasites", () => {
+  assert.match(checkHardcodedStrings("lib/ui/a.dart", 'Text("""Bonjour""")')[0]!.detail, /« Bonjour »/);
+});
+
 test("pubspec : liste blanche, sources git et dependency_overrides", () => {
   const deps = parsePubspecDependencies(`${PUBSPEC}  http: ^1.0.0\n`);
   assert.deepEqual(deps.sections.dev_dependencies?.map((d) => d.name), ["flutter_test", "http"]);

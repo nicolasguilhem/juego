@@ -44,6 +44,26 @@ export class Git {
 
   async init(): Promise<void> {
     await this.git(["init", "-q", "-b", "main"]);
+    await this.ignoreFileModes();
+  }
+
+  /**
+   * Les droits des fichiers ne comptent pas dans un jeu : sans ce réglage, un
+   * `chmod -R` sur le dossier des projets fait paraître tous les fichiers
+   * modifiés et bloque la fusion des étapes.
+   */
+  async ignoreFileModes(): Promise<void> {
+    await this.git(["config", "core.filemode", "false"]);
+  }
+
+  /** Fichiers suivis modifiés ou indexés, au format `git status --porcelain`. */
+  async localChanges(): Promise<string> {
+    return (await this.git(["status", "--porcelain", "--untracked-files=no"])).trimEnd();
+  }
+
+  /** Fichiers non suivis et non ignorés sous les dossiers donnés. */
+  async untrackedFiles(dirs: string[]): Promise<string> {
+    return (await this.git(["ls-files", "--others", "--exclude-standard", "--", ...dirs])).trimEnd();
   }
 
   async commitAll(message: string): Promise<string | undefined> {
