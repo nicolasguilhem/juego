@@ -114,6 +114,7 @@
   .chat li.kid { white-space: pre-wrap; background: var(--sun); color: #1F2A44; align-self: flex-end; border-bottom-right-radius: 4px; }
   .quick { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
   .quick button { min-height: 48px; font-weight: 600; background: var(--paper); color: var(--ink); border: 2px solid var(--teal); border-radius: 999px; padding: 0.4rem 1rem; }
+  .quick[hidden] { display: none; }
   .composer { display: flex; gap: 0.5rem; }
   .composer input, textarea, input[type=text] { flex: 1; font: inherit; min-height: 52px; padding: 0.6rem 0.9rem; border-radius: var(--radius-small); border: 2px solid var(--ink-soft); background: var(--paper); color: var(--ink); width: 100%; }
   textarea { min-height: 80px; resize: vertical; }
@@ -448,6 +449,7 @@
       li.textContent = e.from === "kid" && e.blocked ? "🔒 (message mis de côté)" : e.text;
       chat.appendChild(li);
     }
+    appendPending(entries.length);
     const last = entries.filter((e) => e.from === "factory").at(-1);
     renderQuick(last && last.quickReplies ? last.quickReplies : []);
     scrollChatToBottom();
@@ -461,6 +463,16 @@
 
   const REPLY_TIMEOUT_MS = 120000;
   let awaitingReply = false;
+  /* Message envoyé dont la réponse n'est pas encore arrivée : { slug, text, before }. */
+  let pending = null;
+
+  /* La discussion est redessinée depuis le serveur, qui n'inscrit le message qu'après le contrôle du Gardien. */
+  function appendPending(recorded) {
+    if (!pending || pending.slug !== currentProject()?.slug) return;
+    const add = (className, text) => { const li = document.createElement("li"); li.className = className; li.textContent = text; $("chat").appendChild(li); };
+    if (recorded <= pending.before) add("kid", pending.text);
+    if (recorded <= pending.before + 1) add("factory thinking", "…");
+  }
   function setLoader(text) {
     $("loader").classList.toggle("visible", Boolean(text));
     if (text) $("loader-text").textContent = text;
@@ -481,6 +493,7 @@
 
   function setAwaiting(on) {
     awaitingReply = on;
+    $("quick").hidden = on;
     for (const el of [$("message"), $("send"), $("rejected-open"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
     updateDraftButton();
   }
@@ -663,19 +676,21 @@
     input.value = "";
     setAwaiting(true);
     const phase = snapshot.meta.state.phase;
-    const chat = $("chat");
-    const li = document.createElement("li"); li.className = "kid"; li.textContent = text; chat.appendChild(li);
-    const thinking = document.createElement("li"); thinking.className = "factory"; thinking.textContent = "…"; chat.appendChild(thinking);
+    const before = (isSpecChat(phase) ? snapshot.specChat : snapshot.designChat).length;
+    pending = { slug: project.slug, text, before };
+    appendPending(before);
     setLoader("Je réfléchis à ta réponse…");
     scrollChatToBottom();
     try {
       const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${isSpecChat(phase) ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
+      pending = null;
       setLoader("");
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
-      setAwaiting(false);
       await refresh();
+      setAwaiting(false);
     } catch (e) {
-      thinking.remove();
+      pending = null;
+      $("chat").querySelector(".thinking")?.remove();
       setLoader("");
       // Le texte de l'enfant n'est pas perdu : on le remet dans la zone de saisie.
       if (!input.value) { input.value = text; input.dispatchEvent(new Event("input")); }
