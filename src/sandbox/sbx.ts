@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CommandError, type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
+import { resourcesToDeny } from "./networkPolicy.ts";
 
 export interface SbxOptions {
   command: string;
@@ -88,8 +89,22 @@ export class Sbx {
     return `sandbox-${sandboxName}`;
   }
 
-  async createAgentSandbox(name: string, repoDir: string): Promise<void> {
+  async createAgentSandbox(name: string, repoDir: string, allowedHosts: string[]): Promise<void> {
     await this.create(name, this.options.agentWorkload, repoDir, []);
+    await this.restrictNetwork(name, allowedHosts);
+  }
+
+  /**
+   * Le kit de l'agent ouvre de lui-même de nombreux sites (GitHub, OpenRouter…),
+   * même sous une politique globale « deny-all ». On autorise les destinations
+   * utiles à cette sandbox, puis on refuse toutes les autres autorisations : un
+   * refus l'emporte toujours. La fabrication s'arrête si ce n'est pas possible.
+   */
+  private async restrictNetwork(name: string, allowedHosts: string[]): Promise<void> {
+    await this.checked(["policy", "allow", "network", "--sandbox", name, allowedHosts.join(",")]);
+    const result = await this.checked(["policy", "ls", name, "--json"]);
+    const denied = resourcesToDeny(result.stdout, allowedHosts);
+    if (denied.length > 0) await this.checked(["policy", "deny", "network", "--sandbox", name, denied.join(",")]);
   }
 
   /**

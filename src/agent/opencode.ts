@@ -36,6 +36,23 @@ export function sandboxKeyEnv(provider: ProviderConfig): string {
   return `JUEGO_LLM_KEY_${provider.id.toUpperCase().replace(/-/g, "_")}`;
 }
 
+/** Destination « hôte:port » d'un fournisseur, telle que l'attend la politique réseau de sbx. */
+export function providerHost(provider: ProviderConfig): string {
+  const url = new URL(provider.baseUrl);
+  return `${url.hostname}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
+}
+
+/** Fournisseurs que l'agent de code peut appeler (niveaux standard et frontier). */
+function agentProviderIds(config: FactoryConfig): string[] {
+  return [...new Set([config.llm.tiers.standard.provider, config.llm.tiers.frontier.provider])];
+}
+
+/** Seules destinations que la sandbox de l'agent a le droit de joindre. */
+export function agentAllowedHosts(config: FactoryConfig): string[] {
+  const providers = agentProviderIds(config).map((id) => providerHost(providerById(config, id)));
+  return [...new Set([...providers, ...config.sandbox.extraAllowedHosts])];
+}
+
 /**
  * Configuration OpenCode générée par juego et écrite dans le répertoire
  * utilisateur de la sandbox (jamais dans le dépôt du jeu). Aucun outil web,
@@ -122,7 +139,8 @@ export class OpencodeAgent implements CodingAgent {
     const startedAt = performance.now();
     const result = await this.sbx.exec(
       sandbox,
-      [this.config.sandbox.opencodeCommand, "run", "--format", "json", "--auto", "-m", modelForTier(this.config, tier), prompt],
+      // Le kit de sbx définit OPENROUTER_API_KEY : OpenCode interrogerait alors OpenRouter.
+      ["env", "-u", "OPENROUTER_API_KEY", this.config.sandbox.opencodeCommand, "run", "--format", "json", "--auto", "-m", modelForTier(this.config, tier), prompt],
       {
         timeoutMs: this.config.sandbox.agentTimeoutMs,
         onStdoutLine: (line) => {

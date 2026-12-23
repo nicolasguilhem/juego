@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { agentAllowedHosts } from "../agent/opencode.ts";
 import { join, relative, sep } from "node:path";
 import type { AgentEvent, CodingAgent } from "../agent/opencode.ts";
 import { hasExecutableCode } from "../checks/coverage.ts";
@@ -223,7 +224,7 @@ export class Fabrication {
 
     try {
       // 1. Sandbox de l'agent, clonée depuis le dépôt du jeu.
-      await sbx.createAgentSandbox(agentBox, this.project.sourceDir);
+      await sbx.createAgentSandbox(agentBox, this.project.sourceDir, agentAllowedHosts(this.deps.config));
       await agent.prepare(agentBox, {
         agentsMd: buildAgentsMd({
           gameName: meta.name,

@@ -38,7 +38,7 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 ### Essai réel de bout en bout (Mastermind, fournisseur Azure OpenAI)
 
 - Chaîne complète validée avec `gpt-5.4-nano` (léger), `gpt-5.6-luna` (standard) et `gpt-5.6-terra` (frontier) : `installer`, `creer`, `fabriquer`. Les 8 étapes sont passées, fusionnées et verrouillées ; couverture de `lib/core` à 100 %, `flutter analyze` propre, vérification en sandbox sans réseau.
-- OpenCode : le connecteur `@ai-sdk/openai-compatible` s'installe au premier lancement (registre npm ouvert), l'agent lit les entrants, les événements `--format json` alimentent bien l'avancement. Ses requêtes vers `169.254.169.254` (métadonnées cloud) sont bloquées et consignées sans conséquence.
+- OpenCode : le connecteur `@ai-sdk/openai-compatible` s'installe au premier lancement (registre npm ouvert), l'agent lit les entrants, les événements `--format json` alimentent bien l'avancement. Ses requêtes vers `models.opencode.ai` (catalogue de modèles, refusées) et `169.254.169.254` (métadonnées cloud) sont bloquées et consignées sans conséquence.
 - Défauts trouvés par cet essai et corrigés :
   - le shell de l'agent n'est pas un shell de connexion : `PUB_CACHE` était vide et `pub get --offline` échouait ; `/usr/local/bin/flutter` et `dart` sont désormais des scripts qui le définissent ;
   - un fichier de `lib/core` ne contenant que des `enum` n'apparaît pas dans lcov et était jugé « jamais chargé » malgré 100 % : ignoré s'il n'a pas de code exécutable ;

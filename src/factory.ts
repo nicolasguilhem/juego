@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { OpencodeAgent, sandboxKeyEnv } from "./agent/opencode.ts";
+import { OpencodeAgent, sandboxKeyEnv, providerHost } from "./agent/opencode.ts";
 import { type FactoryConfig, providerById } from "./config.ts";
 import { type FactoryEvent, transition } from "./domain/factoryState.ts";
 import { Guardian } from "./guardrails/guardian.ts";
@@ -571,10 +571,9 @@ export class Factory {
       const key = this.env[provider.apiKeyEnv];
       if (!key) throw new Error(`La variable ${provider.apiKeyEnv} doit contenir la clé du fournisseur ${id}.`);
       const url = new URL(provider.baseUrl);
-      const port = url.port || (url.protocol === "https:" ? "443" : "80");
       await this.sbx.setCustomSecret(url.hostname, sandboxKeyEnv(provider), key);
-      await this.sbx.allowNetwork(`${url.hostname}:${port}`);
-      done.push(`${id} → ${url.hostname}:${port}`);
+      await this.sbx.allowNetwork(providerHost(provider));
+      done.push(`${id} → ${providerHost(provider)}`);
     }
     for (const host of this.config.sandbox.extraAllowedHosts) {
       await this.sbx.allowNetwork(host);
