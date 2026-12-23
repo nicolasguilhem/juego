@@ -63,6 +63,8 @@ stateDiagram-v2
   implementing --> playtest: buildSucceeded
   implementing --> needsAdult: buildFailed
   needsAdult --> implementing: adultResolved
+  implementing --> buildClarification: clarificationNeeded
+  buildClarification --> implementing: clarificationsAnswered
   playtest --> feedback: playtestFinished
   feedback --> implementing: changesChosen (itération + 1)
   feedback --> done: gameFinished
@@ -107,6 +109,15 @@ sequenceDiagram
 ```
 
 Le plan suit la section 14 de l'architecture des jeux. L'étape 1 est réalisée sans LLM par le gabarit ; l'étape 2 est découpée en 2a (tests du noyau écrits à partir des exemples, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests sans les toucher). Les étapes 3 à 8 suivent. En cas de refus, le retour des contrôles est renvoyé à l'agent ; une étape de niveau `standard` passe au `frontier` après un échec ; après `maxAttemptsPerStep` échecs, juego passe en `needsAdult`.
+
+### Correction point par point des étapes relues
+
+Pour les étapes dont les tests sont relus (2a et tests d'une itération) :
+
+- le dernier travail sans violation est gardé dans la branche `brouillon/<étape>` ; l'essai suivant et la reprise repartent de lui. `main` et les verrous ne changent qu'après validation complète ;
+- chaque point relevé est inscrit dans `brouillons/points-<étape>.json`, ouvert ou corrigé ; le relecteur revérifie aussi les points corrigés ;
+- un essai qui corrige au moins un point ouvert ne consomme pas le budget `maxAttemptsPerStep`, dans la limite de 8 essais ;
+- à l'étape 2a seulement, une règle ambiguë ou contradictoire est demandée à l'enfant comme en phase 1 (phase `buildClarification`, une question à la fois). La spécification est ensuite corrigée et la fabrication reprend, sans nouvelle validation de la fiche. Un projet créé à partir d'entrants de référence n'a pas d'enfant à interroger.
 
 Une itération d'amélioration (après les retours de l'enfant) utilise un plan court : nouveaux tests verrouillés si les règles changent, puis implémentation du delta avec toute la suite de tests en non-régression.
 

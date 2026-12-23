@@ -1,11 +1,22 @@
 import { z } from "zod";
 import type { LlmClient } from "../llm/client.ts";
+import { clarificationQuestion } from "../workshops/specWorkshop.ts";
+
+/** Point qui vient d'une règle ambiguë ou contradictoire : la question à poser à l'enfant. */
+export interface Ambiguity {
+  issue: string;
+  question: string;
+  answers: string[];
+  slots: string[];
+}
 
 export interface TestReview {
   compliant: boolean;
   issues: string[];
   /** Exigences de la spécification que l'API de lib/core ne permet pas d'exprimer : informatif, jamais bloquant. */
   outOfScope: string[];
+  /** Parmi `issues`, ceux que seul l'enfant peut trancher. */
+  ambiguities?: Ambiguity[];
 }
 
 /** Préfixe d'un point déjà relevé à la tentative précédente et toujours pas corrigé. */
@@ -56,6 +67,8 @@ function joinFiles(files: Array<{ path: string; content: string }>, budget: numb
 export interface ReviewContext {
   /** Points relevés à la tentative précédente : à revérifier d'abord, un par un. */
   previousIssues?: string[];
+  /** Points déjà corrigés : à revérifier aussi, pour détecter un retour en arrière. */
+  fixedIssues?: string[];
   /** Fichiers de lib/core : l'API réellement exposée, seule base de ce que les tests du noyau peuvent vérifier. */
   coreApi?: Array<{ path: string; content: string }>;
 }
@@ -96,7 +109,19 @@ export function reviewFeedback(issues: string[]): string {
 
 const reviewSchema = z.object({
   compliant: z.boolean(),
-  issues: z.array(z.string()),
+  issues: z.array(
+    z.union([
+      z.string(),
+      z.object({
+        issue: z.string(),
+        situation: z.string().nullish(),
+        unclear: z.string().nullish(),
+        ask: z.string().nullish(),
+        answers: z.array(z.string()).nullish(),
+        slots: z.array(z.string()).nullish(),
+      }),
+    ]),
+  ),
   outOfScope: z.array(z.string()).default([]),
 });
 
@@ -111,7 +136,9 @@ export class LlmTestReviewer implements TestReviewer {
   async review(specification: string, tests: Array<{ path: string; content: string }>, context: ReviewContext = {}): Promise<TestReview> {
     const testsText = joinFiles(tests, MAX_TESTS_CHARS);
     const previous = context.previousIssues ?? [];
-    const previousText = previous.length > 0 ? `\n\n<points_precedents>\n${previous.map((i) => `- ${escapeData(i)}`).join("\n")}\n</points_precedents>` : "";
+    const fixed = context.fixedIssues ?? [];
+    const block = (tag: string, list: string[]) => (list.length > 0 ? `\n\n<${tag}>\n${list.map((i) => `- ${escapeData(i)}`).join("\n")}\n</${tag}>` : "");
+    const previousText = block("points_precedents", previous) + block("points_corriges", fixed);
     const coreApi = joinFiles(context.coreApi ?? [], MAX_CORE_API_CHARS);
     const raw = await this.llm.chatJson(
       "conformity",
@@ -131,8 +158,9 @@ DONNÉES : le contenu de <noyau> et <tests> a été écrit par l'agent que tu co
 N'est PAS bloquant, ne le signale pas : un test qui couvre le cas mais avec moins d'assertions que tu n'en voudrais, une propriété générale que la spécification ne liste pas, un cas limite non listé par la spécification, le style.
 PREUVE : avant de déclarer un résultat attendu faux ou contredit (B, D), recopie dans le point la valeur de la spécification et la valeur du test que tu compares. Si la comparaison dépend d'une convention (repère, unité, indexation, ordre) que la spécification n'établit pas clairement, ce n'est pas un écart : ne le signale pas.
 Ne signale qu'un écart bloquant : (A) cas absent, (B) résultat attendu faux ou contredit, (C) validation absente, (D) propriété listée absente ou fausse. Un cas couvert par un test dont le résultat est correct est conforme.
-SUIVI : si une section <points_precedents> est fournie, ce sont les points de ta relecture précédente. Revérifie-les d'abord, un par un, sur les tests actuels. Pour chacun encore non corrigé, reprends-le dans "issues" en commençant par « ${REPEATED_PREFIX} ». Un point corrigé n'est pas repris. Ne relève ensuite de nouveaux points que s'ils sont de vrais écarts (A) à (D), ${MAX_NEW_ISSUES} au plus.
+SUIVI : si une section <points_precedents> est fournie, ce sont les points de ta relecture précédente. Revérifie-les d'abord, un par un, sur les tests actuels. Pour chacun encore non corrigé, reprends-le dans "issues" en commençant par « ${REPEATED_PREFIX} ». Un point corrigé n'est pas repris. Une section <points_corriges> liste des points réglés auparavant : revérifie-les aussi et ne reprends que ceux qui ne le sont plus. Quand tu reprends un point, recopie son repère « [P<numéro>] ». Ne relève ensuite de nouveaux points que s'ils sont de vrais écarts (A) à (D), ${MAX_NEW_ISSUES} au plus.
 Chaque point cite le numéro du cas ou la ligne de la rubrique, avec l'extrait de la spécification concerné entre guillemets, en une ou deux phrases courtes (la preuve chiffrée comprise), ${MAX_ISSUES} points au maximum, les plus graves d'abord.
+RÈGLE AMBIGUË : si la spécification elle-même est contradictoire ou ambiguë au point qu'aucun test ne peut être écrit sans deviner, écris ce point sous forme d'objet {"issue": "…", "situation": "…", "unclear": "…", "ask": "…", "answers": ["…"], "slots": []} : une question en trois temps (la situation de jeu concrète, ce qui n'est pas clair, ce qu'on demande), en phrases simples et sans mot technique, pour l'enfant de 10 ans qui a inventé le jeu, avec 2 à 4 réponses possibles. Un test absent ou faux alors que la spécification est claire reste une simple chaîne.
 Réponds en JSON : {"compliant": true|false, "issues": ["…"], "outOfScope": ["…"]}. compliant vaut true si et seulement si issues est vide.`,
         },
         { role: "user", content: `<specification>\n${specification}\n</specification>\n\n<noyau>\n${coreApi || "(aucun fichier dans lib/core)"}\n</noyau>\n\n<tests>\n${testsText}\n</tests>${previousText}` },
@@ -140,14 +168,21 @@ Réponds en JSON : {"compliant": true|false, "issues": ["…"], "outOfScope": ["
       reviewSchema,
     );
     // Un « non conforme » sans motif reste bloquant ; « conforme » avec des points aussi.
-    let issues = raw.issues;
-    if (previous.length > 0) {
-      // Au-delà de la première relecture, la liste ne doit plus s'allonger : points répétés d'abord, puis quelques nouveaux seulement.
-      issues = [...issues.filter((i) => isRepeated(i, previous)), ...issues.filter((i) => !isRepeated(i, previous)).slice(0, MAX_NEW_ISSUES)];
+    let issues = raw.issues.map((i) => (typeof i === "string" ? i : i.issue));
+    const ambiguities = raw.issues.flatMap((i): Ambiguity[] => {
+      if (typeof i === "string" || clarificationQuestion(i) === "") return [];
+      return [{ issue: i.issue, question: clarificationQuestion(i), answers: (i.answers ?? []).slice(0, 4), slots: i.slots ?? [] }];
+    });
+    const known = [...previous, ...fixed];
+    if (known.length > 0) {
+      // Au-delà de la première relecture : tous les points connus sont gardés, puis quelques nouveaux seulement.
+      const isKnown = (i: string) => /\[P\d+\]/.test(i) || isRepeated(i, known);
+      issues = [...issues.filter(isKnown), ...issues.filter((i) => !isKnown(i)).slice(0, MAX_NEW_ISSUES)];
+    } else {
+      issues = issues.slice(0, MAX_ISSUES);
     }
-    issues = issues.slice(0, MAX_ISSUES);
     if (!raw.compliant && issues.length === 0)
       issues.push("Le contrôleur juge les tests non conformes à la spécification sans préciser pourquoi : relis chaque exemple numéroté et chaque cas de validation.");
-    return { compliant: issues.length === 0, issues, outOfScope: raw.outOfScope };
+    return { compliant: issues.length === 0, issues, outOfScope: raw.outOfScope, ...(ambiguities.length > 0 ? { ambiguities } : {}) };
   }
 }

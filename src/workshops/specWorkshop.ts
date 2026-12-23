@@ -643,6 +643,16 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
   }
 
   /**
+   * Fabrication : une règle ambiguë découverte en écrivant les tests est traitée
+   * comme en phase 1, avec la spécification validée pour brouillon.
+   */
+  async askFromBuild(questions: Array<Omit<Clarification, "source"> & { source: string }>): Promise<boolean> {
+    const markdown = readFileSync(this.deps.project.specificationPath, "utf8");
+    // Une série précédente est close : ses réponses sont déjà dans la spécification et les décisions.
+    return (await this.askChild(markdown, questions.map((q) => q.source), 2, questions)) !== undefined;
+  }
+
+  /**
    * Garde le brouillon, mémorise les questions (relues par le Gardien) et poste
    * la première dans la discussion. Renvoie `undefined` si on ne peut pas
    * questionner l'enfant (soupape de tours atteinte, aucune question admise) : la rédaction

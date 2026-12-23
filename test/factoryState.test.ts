@@ -51,3 +51,12 @@ test("chaque phase appartient à une station du tapis roulant", () => {
   assert.equal(stationOf("needsAdult"), "fabrication");
   assert.equal(stationOf("feedback"), "test");
 });
+
+test("une question pendant la fabrication suspend puis reprend la même itération", () => {
+  const s = apply(initialState(), { type: "specReady" }, { type: "specApproved" }, { type: "designReady" }, { type: "designApproved" }, { type: "clarificationNeeded" });
+  assert.equal(s.phase, "buildClarification");
+  assert.equal(stationOf(s.phase), "fabrication");
+  const back = apply(s, { type: "clarificationsAnswered" });
+  assert.equal(back.phase, "implementing");
+  assert.equal(back.iteration, 1);
+});

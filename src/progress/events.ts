@@ -11,6 +11,7 @@ export type ProgressEvent =
   | { type: "building"; kidMessage: string }
   | { type: "buildReady"; path: string }
   | { type: "needsAdult"; kidMessage: string; report: string }
+  | { type: "clarification"; kidMessage: string }
   | { type: "gameClosed"; exitCode: number }
   | { type: "info"; kidMessage: string };
 

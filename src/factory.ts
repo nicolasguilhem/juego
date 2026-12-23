@@ -7,6 +7,7 @@ import { Guardian } from "./guardrails/guardian.ts";
 import { Budget, type FetchLike, LlmClient } from "./llm/client.ts";
 import { HostBuilder, GameLauncher } from "./pipeline/builder.ts";
 import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts";
+import { PointLedger } from "./pipeline/ledger.ts";
 import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
 import { LlmTestReviewer } from "./pipeline/testReviewer.ts";
 import { SandboxVerifier } from "./pipeline/verifier.ts";
@@ -30,6 +31,7 @@ export const DEFAULT_ARCHITECTURE_PATH = join(TEMPLATE_DIR, "..", "..", "docs", 
 export type FabricateResult =
   | { status: "ready"; executable: string }
   | { status: "needsAdult"; report: string }
+  | { status: "clarification" }
   | { status: "paused"; reason: string };
 
 export interface DoctorCheck {
@@ -169,7 +171,7 @@ export class Factory {
   /** Phase 1 : un message de l'enfant à l'Interviewer. */
   async specMessage(slug: string, text: string) {
     const project = this.store.open(slug);
-    this.expectPhase(project, "specInterview");
+    this.expectPhase(project, "specInterview", "buildClarification");
     return this.exclusiveTurn(slug, async () => {
       // Dernière clarification résolue : l'enfant est invité à recliquer sur le bouton de fin.
       return this.workshops(project).spec.message(text);
@@ -196,7 +198,8 @@ export class Factory {
 
   private async runSpecDraft(slug: string, fromRejected: boolean) {
     const project = this.store.open(slug);
-    this.expectPhase(project, "specInterview");
+    this.expectPhase(project, "specInterview", "buildClarification");
+    const building = project.readMeta().state.phase === "buildClarification";
     const { spec } = this.workshops(project);
     let seed = fromRejected ? spec.rejectedDraft() : undefined;
     if (fromRejected && !seed) throw new Error("Aucun brouillon à corriger pour ce jeu.");
@@ -213,12 +216,21 @@ export class Factory {
         }
         seed = spec.clarifiedSeed();
       }
+      // Question née pendant la fabrication : la réponse devient aussi une correction des tests.
+      if (building) {
+        const answered = (spec.readClarifications()?.items ?? []).flatMap((i) => {
+          const id = /^\[fabrication P(\d+)\]/.exec(i.source)?.[1];
+          return id && i.answer !== undefined ? [{ id: Number(id), answer: i.answer }] : [];
+        });
+        PointLedger.load(project, "2a-tests-noyau").recordAnswers(answered);
+      }
       // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
       const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
       if (!drafted.ok && drafted.clarifications) return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
       if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
       const card = await spec.kidCard();
-      this.applyEvent(project, { type: "specReady" });
+      // En fabrication, pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même.
+      this.applyEvent(project, { type: building ? "clarificationsAnswered" : "specReady" });
       return { ok: true as const, card };
     });
   }
@@ -401,6 +413,12 @@ export class Factory {
       bus: this.bus,
       guardian,
       testReviewer: new LlmTestReviewer(llm),
+      askChild: async (questions) => {
+        const { spec } = this.workshops(project);
+        // Projet créé à partir d'entrants de référence : il n'y a pas d'enfant à interroger.
+        if (!isComplete(spec.files.readSheet(SPEC_SLOTS), SPEC_SLOTS)) return false;
+        return spec.askFromBuild(questions.map(({ pointId, ...q }) => ({ ...q, source: `[fabrication P${pointId}] ${q.issue}` })));
+      },
     });
     const plan = meta.state.iteration <= 1 ? initialPlan() : deltaPlan(changes, meta.state.iteration);
 
@@ -413,6 +431,11 @@ export class Factory {
         return { status: "paused", reason: error.message };
       }
       throw error;
+    }
+    if (!outcome.ok && outcome.clarification) {
+      this.applyEvent(project, { type: "clarificationNeeded" });
+      this.bus.emitProgress({ type: "clarification", kidMessage: "J'ai une question sur les règles de ton jeu : réponds-moi dans la discussion !" });
+      return { status: "clarification" };
     }
     if (!outcome.ok) {
       this.applyEvent(project, { type: "buildFailed", report: outcome.report });
