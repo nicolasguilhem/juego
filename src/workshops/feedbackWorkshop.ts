@@ -51,6 +51,8 @@ export interface Proposal {
 export const MAX_CHOICES = 3;
 const TOO_MANY = `Coche au maximum ${MAX_CHOICES} idées : les autres attendront le tour suivant.`;
 
+const PAUSE = "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !";
+
 /** Montré à l'enfant quand ses idées n'ont pas pu être intégrées ; le détail reste dans le journal, pour l'adulte. */
 function applyFailedMessage(blocking: Proposal[], chosen: Proposal[]): string {
   const names = blocking.map((p) => `« ${p.kidText} »`).join(", ");
@@ -91,7 +93,7 @@ export class FeedbackWorkshop {
           ideasForLater: [],
           kidMessage:
             verdict.decision === "unavailable"
-              ? "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !"
+              ? PAUSE
               : (verdict.kidMessage ?? "Peux-tu le dire autrement ?"),
         };
       }
@@ -227,7 +229,12 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
       let applied = false;
       try {
         const drafted = await this.deps.design.draft(specification);
-        if (!drafted.ok) return rejected(drafted.issues, visual);
+        if (!drafted.ok) {
+          if (!drafted.unavailable) return rejected(drafted.issues, visual);
+          // Panne passagère : aucune idée n'est en cause.
+          project.journal({ kind: "guardianStop", workshop: "retours", cause: drafted.issues.join(", ") });
+          return { ok: false, kidMessage: PAUSE, issues: drafted.issues };
+        }
         await this.deps.design.applyToSource();
         applied = true;
       } finally {

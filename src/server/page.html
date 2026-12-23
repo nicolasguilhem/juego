@@ -715,7 +715,6 @@
       const later = document.createElement("button"); later.type = "button"; later.className = "secondary"; later.textContent = "Non, je teste d'abord";
       later.addEventListener("click", postponeProposals);
       box.appendChild(later);
-      return;
     }
     const other = document.createElement("button"); other.type = "button"; other.className = "secondary"; other.textContent = "Raconter autre chose";
     other.addEventListener("click", () => { rephrasing = surveyOwner; $("survey-error").textContent = ""; renderSurveyState(); });

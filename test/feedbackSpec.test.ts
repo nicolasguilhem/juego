@@ -121,3 +121,18 @@ test("retours : le refus d'une règle nomme l'idée qui bloque et garde la versi
   const kept = join(project.feedbackDir, `specification-refusee-iteration-${project.readMeta().state.iteration}.md`);
   assert.equal(readFileSync(kept, "utf8"), noQuit);
 });
+
+test("retours : Gardien indisponible pendant la maquette, aucune idée n'est mise en cause", async () => {
+  const project = await withProposals([{ id: "p1", kind: "visual", kidText: "En rouge.", change: "Rouge.", styleUpdate: { slot: "color", value: "coral" } }]);
+  const design = {
+    files: { readSheet: () => ({ slots: {} }), writeSheet: () => {} },
+    draft: async () => ({ ok: false, issues: ["Gardien : unavailable"], unavailable: true }),
+  } as unknown as DesignWorkshop;
+  const result = await new FeedbackWorkshop({ project, llm: fakeLlm([]), guardian: undefined as never, design }).applyChoices(["p1"]);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.match(result.kidMessage, /petite pause/);
+  assert.doesNotMatch(result.kidMessage, /En rouge/);
+  assert.ok(!project.readJournal().some((e) => e.kind === "feedbackRejected"));
+});

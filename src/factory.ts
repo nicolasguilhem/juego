@@ -768,10 +768,10 @@ export class Factory {
     return checks;
   }
 
-  /** Propositions de l'Analyste pour l'itération courante (phase 6). */
+  /** Propositions de l'Analyste pour l'itération courante (phase 6), lisibles dès que la version est prête. */
   feedbackProposals(slug: string) {
     const project = this.store.open(slug);
-    this.expectPhase(project, "feedback");
+    if (project.readMeta().state.phase !== "playtest") this.expectPhase(project, "feedback");
     return this.workshops(project).feedback.readProposals();
   }
 

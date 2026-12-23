@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { stationOf } from "../src/domain/factoryState.ts";
 import { Factory } from "../src/factory.ts";
 import { initialPlan } from "../src/pipeline/plan.ts";
@@ -211,4 +213,22 @@ test("améliorer : trois idées au maximum, les autres sont reproposées avant d
   assert.equal((await factory.feedbackChoose(slug, ["p4"], false)).ok, true);
   assert.equal(project.readMeta().state.iteration, 3);
   assert.deepEqual(pending(), [], "moins de trois idées cochées : rien n'est reproposé");
+});
+
+test("ligne de commande : choisir réussit, et les idées restantes sont proposées dès la version prête", async () => {
+  const { project, slug } = await readyToBuild({ web: true });
+  const ideas = ["p1", "p2", "p3", "p4"].map((id) => ({ id, kind: "bug", kidText: `idée ${id}`, change: id }));
+  writeFileSync(join(project.feedbackDir, "propositions-iteration-1.json"), JSON.stringify(ideas));
+  project.setState({ ...project.readMeta().state, phase: "feedback" });
+  const config = join(makeTempDir("config-"), "config.json");
+  writeFileSync(config, JSON.stringify({ ...TEST_CONFIG, projectsDir: join(project.root, "..") }));
+  const juego = (...args: string[]) =>
+    promisify(execFile)(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], { env: { ...process.env, JUEGO_CONFIG: config, TEST_KEY: "k" } });
+
+  // La promesse est rejetée si le code de sortie n'est pas 0.
+  const chosen = await juego("retours", slug, "--choisir", "p1,p2,p3");
+  assert.match(chosen.stdout, /Des idées restent de côté/);
+
+  project.setState({ ...project.readMeta().state, phase: "playtest" });
+  assert.match((await juego("retours", slug)).stdout, /idée p4/);
 });

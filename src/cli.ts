@@ -189,7 +189,7 @@ async function main(argv: string[]): Promise<number> {
         }
         for (const change of applied.changes) console.log(`OK  ${change}`);
         console.log("\nChangements enregistrés. Lance « juego fabriquer » pour les intégrer.");
-        if (factory.feedbackProposals(target).some((p) => p.leftover))
+        if (factory.readSnapshot(target).proposals.some((p) => p.leftover))
           console.log("Des idées restent de côté : après la fabrication, « juego retours » les propose à nouveau.");
         return 0;
       }

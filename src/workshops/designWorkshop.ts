@@ -137,7 +137,7 @@ export class DesignWorkshop {
   }
 
   /** Produit design-tokens.json (déterministe), design.md (LLM relu par le Gardien) et les maquettes. */
-  async draft(specification?: string): Promise<{ ok: true; tokens: DesignTokens } | { ok: false; issues: string[] }> {
+  async draft(specification?: string): Promise<{ ok: true; tokens: DesignTokens } | { ok: false; issues: string[]; unavailable?: boolean }> {
     const { project, llm, guardian } = this.deps;
     const sheet = this.files.readSheet(DESIGN_SLOTS);
     const value = (id: string) => sheet.slots[id]?.value ?? "";
@@ -153,7 +153,8 @@ export class DesignWorkshop {
       { role: "user", content: `<fiche_de_style>\n${sheetToText(sheet, DESIGN_SLOTS)}\n</fiche_de_style>\n<jetons>\n${JSON.stringify(tokens)}\n</jetons>\n<specification>\n${spec}\n</specification>` },
     ], z.object({ markdown: z.string().min(50) }));
     const verdict = await guardian.check(notes.markdown, "factoryOutput");
-    if (verdict.decision !== "accept") return { ok: false, issues: [`Gardien : ${verdict.category ?? verdict.decision}`] };
+    if (verdict.decision !== "accept")
+      return { ok: false, issues: [`Gardien : ${verdict.category ?? verdict.decision}`], unavailable: verdict.decision === "unavailable" };
 
     archiveInput(project, project.designNotesPath, "design");
     mkdirSync(dirname(project.designTokensPath), { recursive: true });
