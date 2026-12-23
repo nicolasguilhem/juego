@@ -450,6 +450,7 @@
       chat.appendChild(li);
     }
     appendPending(entries.length);
+    if (isSpecChat(snapshot?.meta.state.phase)) for (const text of snapshot.specProgress) appendStep(text);
     const last = entries.filter((e) => e.from === "factory").at(-1);
     renderQuick(last && last.quickReplies ? last.quickReplies : []);
     scrollChatToBottom();
@@ -473,6 +474,36 @@
     if (recorded <= pending.before) add("kid", pending.text);
     if (recorded <= pending.before + 1) add("factory thinking", "…");
   }
+  function appendStep(text) {
+    const li = document.createElement("li");
+    li.className = "factory";
+    li.textContent = text + "…";
+    $("chat").appendChild(li);
+  }
+
+  /* Étape de la sauvegarde en cours : elle ne concerne que le jeu affiché. */
+  function onSpecStep(e) {
+    if (e.slug !== currentProject()?.slug || !snapshot || !isSpecChat(snapshot.meta.state.phase)) return;
+    snapshot.specProgress.push(e.kidMessage);
+    appendStep(e.kidMessage);
+    setLoader(e.kidMessage + "…");
+    scrollChatToBottom();
+  }
+
+  /* Sauvegarde lancée avant un rechargement de la page : on la suit jusqu'au bout. */
+  let followingDraft = false;
+  function followDraft(steps) {
+    if (steps.length > 0 && (followingDraft || !awaitingReply)) {
+      followingDraft = true;
+      setAwaiting(true);
+      setLoader(steps.at(-1) + "…");
+    } else if (steps.length === 0 && followingDraft) {
+      followingDraft = false;
+      setAwaiting(false);
+      setLoader("");
+    }
+  }
+
   function setLoader(text) {
     $("loader").classList.toggle("visible", Boolean(text));
     if (text) $("loader-text").textContent = text;
@@ -645,6 +676,7 @@
     $("web-play").hidden = true;
     if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
     snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
+    followDraft(snapshot.specProgress);
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderWebPlay(snapshot, phase);
@@ -809,6 +841,8 @@
     feedTimer = setTimeout(() => { const slug = currentSlug(); if (slug) loadFeed(slug, true).catch(() => undefined); }, 300);
   }
   function onLiveEvent(e) {
+    if (e.type === "specStep") return onSpecStep(e);
+    if (e.type === "specDone") { if (followingDraft) refresh().catch(() => {}); return; }
     feedMuted = true;
     try { onEvent(e, false); } finally { feedMuted = false; }
     scheduleFeedReload();
