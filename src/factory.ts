@@ -228,9 +228,18 @@ export class Factory {
       const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
       if (!drafted.ok && drafted.clarifications) return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
       if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
+      if (building) {
+        // Pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même. La spécification
+        // est déjà enregistrée : un échec de la carte d'identité ne doit pas retenir la fabrication.
+        this.applyEvent(project, { type: "clarificationsAnswered" });
+        const card = await spec.kidCard().catch((error: unknown) => {
+          project.journal({ kind: "kidCardFailed", error: error instanceof Error ? error.message : String(error) });
+          return spec.readCard();
+        });
+        return { ok: true as const, card };
+      }
       const card = await spec.kidCard();
-      // En fabrication, pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même.
-      this.applyEvent(project, { type: building ? "clarificationsAnswered" : "specReady" });
+      this.applyEvent(project, { type: "specReady" });
       return { ok: true as const, card };
     });
   }
@@ -413,6 +422,7 @@ export class Factory {
       bus: this.bus,
       guardian,
       testReviewer: new LlmTestReviewer(llm),
+      decisions: () => this.workshops(project).spec.readDecisions().filter((d) => !d.toReview),
       askChild: async (questions) => {
         const { spec } = this.workshops(project);
         // Projet créé à partir d'entrants de référence : il n'y a pas d'enfant à interroger.

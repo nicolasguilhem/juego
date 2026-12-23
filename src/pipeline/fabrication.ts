@@ -4,7 +4,7 @@ import type { AgentEvent, CodingAgent } from "../agent/opencode.ts";
 import { hasExecutableCode } from "../checks/coverage.ts";
 import { listFiles, runStaticChecks } from "../checks/staticChecks.ts";
 import type { FactoryConfig, Tier } from "../config.ts";
-import type { Guardian } from "../guardrails/guardian.ts";
+import { type Guardian, GuardianUnavailableError } from "../guardrails/guardian.ts";
 import { CHECK_MESSAGES, type ProgressBus, kidMessageForAgentEvent } from "../progress/events.ts";
 import { CommandError } from "../process/runner.ts";
 import type { Sbx } from "../sandbox/sbx.ts";
@@ -13,6 +13,8 @@ import { PointLedger } from "./ledger.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
 import { type Ambiguity, REPEATED_PREFIX, reviewFeedback, reviewPoints, type TestReviewer } from "./testReviewer.ts";
 import type { Verifier } from "./verifier.ts";
+
+export { GuardianUnavailableError };
 
 export interface FabricationDeps {
   config: FactoryConfig;
@@ -24,6 +26,8 @@ export interface FabricationDeps {
   testReviewer?: TestReviewer;
   /** Pose à l'enfant les questions sur des règles ambiguës ; faux si aucune n'a pu être posée. */
   askChild?: (questions: Array<Ambiguity & { pointId: number }>) => Promise<boolean>;
+  /** Décisions de l'enfant encore valables. */
+  decisions?: () => Array<{ question: string; answer: string }>;
   /** Générateur de suffixes uniques (injecté pour des tests déterministes). */
   uniqueId?: () => string;
   /** Attente entre deux nouvelles tentatives après une erreur d'infrastructure (injectée pour les tests). */
@@ -44,6 +48,11 @@ const QUARANTINE = "quarantaine";
 
 /** Plafond absolu d'essais d'une étape, même quand chaque essai corrige des points. */
 const MAX_TOTAL_ATTEMPTS = 8;
+
+/** Au-delà de ce nombre de réponses de l'enfant sur une étape, plus de nouvelle question. */
+const MAX_BUILD_ANSWERS = 10;
+
+const sameQuestion = (a: string, b: string) => a.toLowerCase().replace(/\s+/g, " ").trim() === b.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Branche qui garde le dernier travail sans violation d'une étape relue. */
 export const draftBranch = (stepId: string) => `brouillon/${stepId}`;
@@ -115,6 +124,8 @@ export class Fabrication {
     const cap = Math.max(MAX_TOTAL_ATTEMPTS, max);
     let failures = 0;
     let attempts = 0;
+    // Dernière tentative écartée avant d'être gardée : son travail n'est pas dans le dépôt de la suivante.
+    let discarded = false;
     const reports: string[] = [];
     let infraRetries = 0;
     const unresolvedBlock = (): string[] =>
@@ -126,7 +137,7 @@ export class Fabrication {
       const tier = this.tierFor(step, attempt);
       let result: AttemptResult;
       try {
-        result = await this.attempt(step, attempt, tier, feedback);
+        result = await this.attempt(step, attempt, tier, feedback, discarded);
       } catch (error) {
         // Une panne d'infrastructure n'est pas la faute du code produit : elle ne consomme pas
         // de tentative et est rejouée de façon bornée, avec un délai croissant.
@@ -157,6 +168,7 @@ export class Fabrication {
       }
       if (result.clarification) return { ok: false, attempts: attempt, report: "", clarification: true };
       if (!result.progressed) failures++;
+      discarded = !result.fromReview;
       // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
       feedback =
         !result.fromReview && openPoints().length > 0
@@ -187,6 +199,7 @@ export class Fabrication {
     attempt: number,
     tier: Tier,
     feedback: string,
+    discarded: boolean,
   ): Promise<AttemptResult> {
     const { sbx, agent, bus } = this.deps;
     const git = this.project.sourceGit;
@@ -210,10 +223,16 @@ export class Fabrication {
         inputs: this.collectInputs(),
       });
       const resumed = step.reviewTestsAgainstSpec ? await this.restoreDraft(step, base, agentBox) : false;
-      const intro = resumed
-        ? "Ton travail précédent est déjà dans le dépôt : ne le réécris pas. Corrige uniquement les points suivants, sans toucher au reste :"
-        : "Ta tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :";
-      const prompt = feedback ? `${step.prompt}\n\n${intro}\n${feedback}` : step.prompt;
+      const intro = !resumed
+        ? "Ta tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :"
+        : discarded
+          ? "Le dépôt contient ton dernier travail accepté par les contrôles : ne le réécris pas. Ta dernière tentative a été refusée et n'y est pas. Repars du dépôt en évitant ces problèmes :"
+          : "Ton travail précédent est déjà dans le dépôt : ne le réécris pas. Corrige uniquement les points suivants, sans toucher au reste :";
+      const prompt = feedback
+        ? `${step.prompt}\n\n${intro}\n${feedback}`
+        : resumed
+          ? `${step.prompt}\n\nTon travail précédent est déjà dans le dépôt : complète-le sans le réécrire.`
+          : step.prompt;
       const run = await agent.run(agentBox, prompt, tier, (event) => this.relayAgentEvent(step.id, event));
       this.project.journal({ kind: "agentRun", step: step.id, attempt, tier, exitCode: run.exitCode, tokens: run.tokens, summary: run.summary.slice(0, 2000) });
       this.project.journal({
@@ -266,9 +285,6 @@ export class Fabrication {
         if (tests.length === 0) return { ok: false, feedback: `Aucun fichier de test trouvé dans ${prefix}.` };
       }
 
-      // Travail sans violation : le prochain essai repartira de lui. main et les verrous ne bougent pas.
-      if (step.reviewTestsAgainstSpec) await git.git(["branch", "-f", draftBranch(step.id), candidate]);
-
       // 4. Gardien sur tous les textes du jeu (chaînes ARB).
       if (this.deps.guardian && report.arbStrings.length > 0) {
         bus.emitProgress({ type: "checking", stepId: step.id, kidMessage: CHECK_MESSAGES.guardian });
@@ -300,6 +316,9 @@ export class Fabrication {
       });
       if (!verification.ok) return { ok: false, feedback: verification.failures.join("\n\n") };
 
+      // Travail accepté par tous les contrôles : le prochain essai repartira de lui. main et les verrous ne bougent pas.
+      if (step.reviewTestsAgainstSpec) await git.git(["branch", "-f", draftBranch(step.id), candidate]);
+
       // 6. Relecture des tests contre la spécification, avant verrouillage.
       if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
         const prefix = step.lockTestsUnder;
@@ -315,14 +334,25 @@ export class Fabrication {
             coreApi,
             previousIssues: ledger.tagged("open"),
             fixedIssues: ledger.tagged("fixed"),
+            decisions: this.deps.decisions?.(),
           });
-          const corrected = ledger.apply(review.issues, review.ambiguities);
+          // Un verdict sans motif n'apprend rien sur les points connus : le registre reste tel quel.
+          const corrected = review.unexplained ? 0 : ledger.apply(review.issues, review.ambiguities, review.fixed);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
           if (!review.compliant) {
-            const questions = ledger.unanswered().map((p) => ({ ...p.question, pointId: p.id }));
+            // Question déjà tranchée : la réponse connue devient la correction, sans reposer la question.
+            const decisions = this.deps.decisions?.() ?? [];
+            ledger.recordAnswers(
+              ledger.unanswered().flatMap((p) => {
+                const known = decisions.find((d) => sameQuestion(d.question, p.question.question));
+                return known ? [{ id: p.id, answer: known.answer }] : [];
+              }),
+            );
+            const answered = ledger.points.filter((p) => p.answer !== undefined).length;
+            const questions = answered >= MAX_BUILD_ANSWERS ? [] : ledger.unanswered().map((p) => ({ ...p.question, pointId: p.id }));
             if (step.askChild && questions.length > 0 && (await this.deps.askChild?.(questions))) return { ok: false, feedback: "", clarification: true };
             const open = ledger.open().map((p) => (p.seen > 1 ? `${REPEATED_PREFIX} ${p.text}` : p.text));
-            return { ok: false, feedback: reviewFeedback(open), fromReview: true, progressed: corrected > 0 };
+            return { ok: false, feedback: reviewFeedback(open.length > 0 ? open : review.issues), fromReview: true, progressed: corrected > 0 };
           }
         }
       }
@@ -405,12 +435,6 @@ export class Fabrication {
 export class PostMergeError extends Error {
   constructor(stepId: string, cause: unknown) {
     super(`L'étape « ${stepId} » est fusionnée mais sa finalisation a échoué : ${(cause as Error).message}`);
-  }
-}
-
-export class GuardianUnavailableError extends Error {
-  constructor(cause?: string) {
-    super(`Le Gardien est indisponible : juego se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
   }
 }
 

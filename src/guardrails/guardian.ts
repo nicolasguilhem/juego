@@ -173,6 +173,12 @@ Pour refuse et rephrase, écris kidMessage : une ou deux phrases courtes, chaleu
 une alternative concrète dans alternative. Catégories possibles : ${CATEGORIES.join(", ")}.
 Réponds en JSON : {"decision": "...", "category": "...", "kidMessage": "...", "alternative": "...", "alertAdult": false}`;
 
+export class GuardianUnavailableError extends Error {
+  constructor(cause?: string) {
+    super(`Le Gardien est indisponible : juego se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
+  }
+}
+
 export interface GuardianOptions {
   llm?: LlmClient;
   extraRules?: LexiconRule[];
