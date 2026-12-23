@@ -231,6 +231,26 @@ test("retours : les idées impossibles vont dans la boîte à idées, les autres
   assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /en ligne/);
 });
 
+test("retours : un plantage d'avant la dernière construction n'est plus envoyé à l'Analyste", async () => {
+  const project = await newProject(true);
+  const sent: string[] = [];
+  const llm = fakeLlm([]);
+  llm.chatJson = async (_role, messages) => {
+    sent.push(messages.at(-1)!.content as string);
+    return { proposals: [] } as never;
+  };
+  const guardian = new Guardian();
+  guardian.check = async () => ({ decision: "accept", source: "model" }) as never;
+  const feedback = new FeedbackWorkshop({ project, llm, guardian, design: new DesignWorkshop({ project, llm, guardian }) });
+  project.journal({ kind: "build", iteration: 1 });
+  project.journal({ kind: "gameClosed", crashed: true, stderrTail: "vieux plantage" });
+  await feedback.submit({ smiley: 3 });
+  project.journal({ kind: "build", iteration: 2 });
+  await feedback.submit({ smiley: 3 });
+  assert.match(sent[0]!, /vieux plantage/);
+  assert.doesNotMatch(sent[1]!, /vieux plantage/);
+});
+
 test("retours : Gardien indisponible, l'enfant est invité à réessayer et non à reformuler", async () => {
   const project = await newProject(true);
   const llm = fakeLlm([]);

@@ -128,7 +128,13 @@ export const STATIONS: ReadonlyArray<{ id: string; label: string; phases: Phase[
   { id: "test", label: "Je teste et j'améliore", phases: ["playtest", "feedback", "done"] },
 ];
 
-export function stationOf(phase: Phase): string {
+/**
+ * Station affichée pour un projet. À partir de la version 2, la fabrication d'une
+ * amélioration (question et appel à un adulte compris) reste dans « Je teste et
+ * j'améliore ».
+ */
+export function stationOf(phase: Phase, iteration = 0): string {
+  if (iteration > 1 && STATIONS.find((st) => st.id === "fabrication")!.phases.includes(phase)) return "test";
   const station = STATIONS.find((st) => st.phases.includes(phase));
   return station ? station.id : "idee";
 }

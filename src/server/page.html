@@ -93,6 +93,8 @@
   button.primary { background: var(--sun); color: #1F2A44; border-color: var(--sun-deep); font-size: 1.25rem; }
   button.secondary { background: transparent; color: var(--ink); border-color: var(--ink-soft); }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
+  a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: 0.75rem 1.25rem; border-radius: 999px; border: 3px solid var(--ink-soft); color: var(--ink); font-weight: 700; text-decoration: none; }
+  a.button[hidden] { display: none; }
   .adult { margin-top: 1rem; padding: 0.75rem 1rem; border-radius: var(--radius-small); border: 3px dashed var(--sun-deep); display: none; }
   .adult.visible { display: block; }
   .toggle { display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; min-height: 48px; font-size: 1rem; }
@@ -104,6 +106,7 @@
   .hint[hidden] { display: none; }
   .loader { display: none; position: absolute; inset: 0; z-index: 5; align-items: center; gap: 1rem; padding: 0.5rem 1.25rem; border-radius: var(--radius-small); border: 3px solid var(--sun-deep); background: var(--paper); font-weight: 700; }
   .loader.visible { display: flex; }
+  #survey-loader { position: static; }
   .loader .spinner { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 6px solid var(--ink-soft); border-top-color: var(--sun-deep); animation: spin 0.9s linear infinite; }
   #error-dialog details { margin-top: 1rem; } #error-dialog pre { white-space: pre-wrap; font-size: 0.85rem; }
   @media (prefers-reduced-motion: reduce) {
@@ -283,6 +286,7 @@
     </div>
 
     <div class="panel" id="panel-survey">
+      <div id="survey-form">
       <fieldset style="border:0;padding:0"><legend>Tu as aimé jouer ?</legend>
         <div class="smileys" id="smileys"></div>
       </fieldset>
@@ -291,6 +295,8 @@
       <label>Ce que je voudrais ajouter<textarea id="wish"></textarea></label>
       <label>Quelque chose a bugué ? Qu'est-ce que tu faisais ?<textarea id="bug"></textarea></label>
       <div class="row-actions"><button class="primary" id="survey-send" type="button">Envoyer mes idées</button></div>
+      </div>
+      <div class="loader" id="survey-loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="survey-loader-text"></span></div>
       <div id="proposals"></div>
       <p class="error" id="survey-error" role="alert"></p>
     </div>
@@ -302,11 +308,11 @@
     <h2 id="side-title">Mon jeu</h2>
     <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
     <div class="actions" id="actions">
-      <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
-      <p id="web-play" hidden><span id="web-label"></span><br><a id="web-link" target="_blank" rel="noopener"></a><br><small id="web-note"></small></p>
+      <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Tester mon jeu</a>
+      <p id="play-note" role="status" hidden></p>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
-    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer la version web</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
+    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -646,32 +652,70 @@
         smileys.appendChild(label);
       });
     }
+    renderSurveyState();
+  }
+
+  /* Demandes de sondage ou d'amélioration parties d'ici et sans réponse : jeu → tâche. */
+  const surveyRequests = new Map();
+  /* Jeu et version pour lesquels l'enfant a rouvert le questionnaire malgré des propositions. */
+  let rephrasing = "";
+  /* Jeu et version auxquels appartiennent le texte saisi et le message affiché. */
+  let surveyOwner = "";
+  let shownProposals = "";
+
+  /** Un seul des trois à la fois : indicateur d'attente, propositions, ou questionnaire. */
+  function renderSurveyState() {
+    if (!snapshot) return;
+    const slug = currentSlug();
+    const owner = `${slug}:${snapshot.meta.state.iteration}`;
+    if (owner !== surveyOwner) {
+      surveyOwner = owner;
+      for (const id of ["loved", "annoyed", "wish", "bug"]) $(id).value = "";
+      document.querySelectorAll("input[name=smiley]").forEach((i) => { i.checked = false; });
+      $("survey-error").textContent = "";
+    }
+    const task = surveyRequests.get(slug) ?? snapshot.task;
+    const waiting = task === "survey" ? "J'analyse tes idées…" : task === "apply" ? "J'ajoute tes idées à ton jeu, ça prend un petit moment…" : "";
+    $("survey-loader-text").textContent = waiting;
+    $("survey-loader").classList.toggle("visible", Boolean(waiting));
+    const proposals = snapshot.proposals;
+    const form = proposals.length === 0 || rephrasing === owner;
+    $("survey-form").hidden = Boolean(waiting) || !form;
+    $("proposals").hidden = Boolean(waiting) || form;
+    // Redessiner à chaque rafraîchissement décocherait les cases.
+    const key = owner + JSON.stringify(proposals);
+    if (key === shownProposals) return;
+    shownProposals = key;
     const box = $("proposals");
     box.innerHTML = "";
-    if (snapshot && snapshot.proposals.length > 0) {
-      const p = document.createElement("p"); p.textContent = "Voici ce que je te propose. Coche ce que tu veux :"; box.appendChild(p);
-      const choices = document.createElement("div"); choices.className = "choices";
-      for (const prop of snapshot.proposals) {
-        const label = document.createElement("label");
-        label.innerHTML = `<input type="checkbox" value="${prop.id}"><span></span>`;
-        label.querySelector("span").textContent = prop.kidText;
-        choices.appendChild(label);
-      }
-      box.appendChild(choices);
-      const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
-      b.addEventListener("click", chooseProposals);
-      box.appendChild(b);
+    if (proposals.length === 0) return;
+    const p = document.createElement("p"); p.textContent = "Voici ce que je te propose. Coche ce que tu veux :"; box.appendChild(p);
+    const choices = document.createElement("div"); choices.className = "choices";
+    for (const prop of proposals) {
+      const label = document.createElement("label");
+      label.innerHTML = `<input type="checkbox" value="${prop.id}"><span></span>`;
+      label.querySelector("span").textContent = prop.kidText;
+      choices.appendChild(label);
     }
+    box.appendChild(choices);
+    const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
+    b.addEventListener("click", chooseProposals);
+    box.appendChild(b);
+    const other = document.createElement("button"); other.type = "button"; other.className = "secondary"; other.textContent = "Raconter autre chose";
+    other.addEventListener("click", () => { rephrasing = surveyOwner; $("survey-error").textContent = ""; renderSurveyState(); });
+    box.appendChild(other);
   }
 
   function renderActions(project) {
     const phase = project ? project.phase : null;
     const busy = project && project.running;
-    $("build").hidden = phase !== "implementing";
+    const improving = Boolean(project) && project.iteration > 1;
+    // Une amélioration démarre seule : le bouton ne sert qu'à la reprendre après un arrêt.
+    $("build").hidden = phase !== "implementing" || (improving && busy);
     $("build").disabled = busy;
-    $("play").hidden = !["playtest", "feedback", "done"].includes(phase);
-    $("play").disabled = busy;
-    $("finish").hidden = phase !== "feedback";
+    $("build").textContent = improving ? "Reprendre l'amélioration" : "Fabriquer mon jeu";
+    $("finish").hidden = !["playtest", "feedback"].includes(phase);
+    $("finish").disabled = busy;
     document.body.classList.toggle("working", Boolean(busy));
   }
 
@@ -683,12 +727,12 @@
     implementing: "Tout est prêt pour fabriquer ton jeu !",
     buildClarification: "J'ai une question sur les règles de ton jeu !",
     needsAdult: "Juego a besoin d'un adulte pour continuer.",
-    playtest: "Ton jeu est prêt ! Joue avec, puis dis-moi ce que tu en penses.",
-    feedback: "Alors, ton jeu t'a plu ?",
+    playtest: "Ton jeu est prêt ! Teste-le, puis dis-moi ce que tu en penses.",
+    feedback: "Ton jeu est prêt ! Teste-le, puis dis-moi ce que tu en penses.",
     done: "Bravo, ton jeu est terminé ! 🎉",
   };
 
-  const MAKING = "Je fabrique ton jeu !";
+  const making = () => (currentProject()?.iteration > 1 ? "J'améliore ton jeu !" : "Je fabrique ton jeu !");
 
   /* La barre de fabrication : une case par étape du plan. `step` absent : rien à montrer. */
   let currentStep = null;
@@ -710,17 +754,14 @@
     }));
   }
 
-  function renderWebPlay(info, phase) {
-    const url = ["playtest", "feedback", "done"].includes(phase) ? info.webUrl : undefined;
-    const building = info.webBuilding && !url;
-    $("web-play").hidden = !url && !building;
-    $("web-link").textContent = url ?? "";
-    if (url) $("web-link").href = url; else $("web-link").removeAttribute("href");
-    $("web-label").textContent = building ? "La version pour le navigateur se prépare…" : info.webLocalOnly ? "Jouer dans le navigateur de cet ordinateur :" : "Jouer sur un autre appareil :";
-    const notes = [];
-    if (url && info.webOutdated) notes.push(info.webBuilding ? "C'est encore l'ancienne version de ton jeu : la nouvelle se prépare." : "C'est l'ancienne version de ton jeu : demande à un adulte de préparer la version web.");
-    if (url && info.webLocalOnly) notes.push("Pour jouer sur un autre appareil, un adulte doit ouvrir juego au réseau (option --reseau).");
-    $("web-note").textContent = notes.join(" ");
+  /* « Tester mon jeu » ouvre la version web, seulement quand elle correspond à la dernière version. */
+  function renderPlay(info, phase) {
+    const testable = ["playtest", "feedback", "done"].includes(phase);
+    const url = testable && !info.webOutdated ? info.webUrl : undefined;
+    $("play").hidden = !url;
+    if (url) $("play").href = url; else $("play").removeAttribute("href");
+    $("play-note").hidden = !testable || Boolean(url);
+    $("play-note").textContent = info.webBuilding ? "Je prépare ton jeu à tester…" : "Je ne peux pas ouvrir ton jeu pour le test. Appelle un adulte !";
   }
 
   async function refresh() {
@@ -733,7 +774,7 @@
     renderActions(project);
     updateHeader();
     renderGameParent();
-    $("web-play").hidden = true;
+    $("play").hidden = true; $("play-note").hidden = true;
     if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; followDraft([]); renderSheet(); return; }
     // Une étape arrivée pendant la lecture rend l'instantané périmé : on le relit.
     let fresh, seen;
@@ -742,11 +783,15 @@
       fresh = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     } while (seen !== specStepCount + specDoneCount);
     snapshot = fresh;
+    renderGameParent();
     followDraft(snapshot.specProgress);
-    loadFeed(project.slug).catch(() => undefined);
+    loadFeed(project.slug, project.running).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
-    renderWebPlay(snapshot, phase);
-    $("now").textContent = phase === "implementing" && project.running ? MAKING : NOW[phase] ?? "";
+    renderPlay(snapshot, phase);
+    $("now").textContent = phase !== "implementing" ? NOW[phase] ?? ""
+      : project.running ? making()
+      : project.iteration > 1 ? "L'amélioration de ton jeu s'est arrêtée. Il faut la reprendre !"
+      : NOW.implementing;
     if (isSpecChat(phase) || phase === "designInterview") {
             renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
       if ((isSpecChat(phase) ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(isSpecChat(phase) ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
@@ -754,7 +799,7 @@
       scrollChatToBottom();
     } else if (phase === "specGate") { renderCard(snapshot.card); show("panel-spec-gate"); }
     else if (phase === "designGate") { $("mockups").src = `/api/projets/${encodeURIComponent(project.slug)}/maquettes`; show("panel-design-gate"); }
-    else if (phase === "feedback") { renderSurvey(); show("panel-survey"); }
+    else if (phase === "playtest" || phase === "feedback") { renderSurvey(); show("panel-survey"); }
     else show("panel-feed");
     snapshot.sheet = sheetFor(phase);
     renderSheet(phase);
@@ -853,29 +898,44 @@
   }
 
   async function sendSurvey() {
+    const slug = currentSlug();
+    if (surveyRequests.has(slug)) return;
     const smiley = Number(document.querySelector("input[name=smiley]:checked")?.value ?? 0);
     if (!smiley) { $("survey-error").textContent = "Choisis d'abord un smiley !"; return; }
     $("survey-error").textContent = "";
-    $("now").textContent = "Je lis tes idées…";
+    const survey = { smiley, loved: $("loved").value, annoyed: $("annoyed").value, wish: $("wish").value, bug: $("bug").value };
+    surveyRequests.set(slug, "survey");
+    renderSurveyState();
+    let message = "";
     try {
-      const result = await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/sondage`, { survey: { smiley, loved: $("loved").value, annoyed: $("annoyed").value, wish: $("wish").value, bug: $("bug").value } });
-      if (result.kidMessage) $("survey-error").textContent = result.kidMessage;
-      if (result.ideasForLater && result.ideasForLater.length) $("now").textContent = "J'ai rangé certaines idées dans ta boîte à idées pour plus tard !";
-    } catch (e) { $("survey-error").textContent = e.message; }
-    refresh();
+      const result = await api(`/api/projets/${encodeURIComponent(slug)}/retours/sondage`, { survey });
+      if (result.proposals.length) rephrasing = "";
+      const later = result.ideasForLater?.length ? "J'ai rangé certaines idées dans ta boîte à idées pour plus tard !" : "";
+      message = result.kidMessage ?? (result.proposals.length ? later : later || "Je n'ai rien trouvé à changer. Raconte-moi autre chose !");
+    } catch (e) { message = e.message; }
+    await finishSurveyRequest(slug, message);
   }
 
   function chooseProposals() {
+    const slug = currentSlug();
+    if (surveyRequests.has(slug)) return;
     const ids = [...document.querySelectorAll("#proposals input:checked")].map((i) => i.value);
     if (ids.length === 0) { $("survey-error").textContent = "Coche au moins une idée."; return; }
-    askAdultThen(async () => {
-      $("now").textContent = "J'ajoute tes idées à la fiche de ton jeu…";
-      try {
-        const result = await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/choix`, { ids, adultPresent });
-        if (!result.ok) $("survey-error").textContent = result.issues[0];
-      } catch (e) { $("survey-error").textContent = e.message; }
-      refresh();
-    });
+    $("survey-error").textContent = "";
+    surveyRequests.set(slug, "apply");
+    renderSurveyState();
+    api(`/api/projets/${encodeURIComponent(slug)}/retours/choix`, { ids })
+      .then((result) => (result.ok ? "" : result.issues[0]), (e) => e.message)
+      .then((message) => finishSurveyRequest(slug, message));
+  }
+
+  /* L'indicateur reste affiché jusqu'à ce que la page connaisse le résultat. */
+  async function finishSurveyRequest(slug, message) {
+    try { await refresh(); } catch (e) { /* le prochain tour rafraîchira */ }
+    surveyRequests.delete(slug);
+    if (slug !== currentSlug()) return;
+    if (snapshot && ["playtest", "feedback"].includes(snapshot.meta.state.phase)) renderSurveyState();
+    $("survey-error").textContent = message;
   }
 
   function addFeed(text, tech, kind) {
@@ -917,7 +977,7 @@
 
   function onEvent(e, replay) {
     switch (e.type) {
-      case "stepStarted": if (!replay) { $("now").textContent = MAKING; renderSteps(e); } addFeed(`Étape ${e.index} sur ${e.total} : ${e.kidLabel}`); break;
+      case "stepStarted": if (!replay) { $("now").textContent = making(); renderSteps(e); } addFeed(`Étape ${e.index} sur ${e.total} : ${e.kidLabel}`); break;
       case "attempt": if (e.attempt > 1) addFeed(`Nouvel essai (${e.attempt} sur ${e.maxAttempts})`, "", "retry"); break;
       case "agentActivity": addFeed(e.kidMessage, e.technical); break;
       case "checking": addFeed(e.kidMessage + "…"); break;
@@ -925,6 +985,7 @@
       case "stepCompleted": if (!replay && currentStep) renderSteps({ ...currentStep, done: true }); break;
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": if (!replay && currentStep) renderSteps({ ...currentStep, index: currentStep.total, done: true }); addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
+      case "webBuilt": if (!replay && e.slug === currentSlug()) refresh(); break;
       case "clarification": addFeed(e.kidMessage, "", "retry"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); if (!replay) refresh(); break;
@@ -951,8 +1012,7 @@
   $("reason-cancel").addEventListener("click", () => $("reason-dialog").close());
   $("survey-send").addEventListener("click", sendSurvey);
   $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
-  $("play").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/jouer`, {}); refresh(); });
-  $("finish").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
+  $("finish").addEventListener("click", async () => { if (!confirm("Ton jeu est vraiment fini ? Tu ne pourras plus l'améliorer.")) return; await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
   $("new-create").addEventListener("click", async () => {
     $("new-error").textContent = "";
     try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
@@ -962,14 +1022,7 @@
   $("back").addEventListener("click", goHome);
   $("title").addEventListener("click", goHome);
   $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
-  $("game-web").addEventListener("click", async () => {
-    const button = $("game-web"), slug = currentSlug();
-    $("game-parent-error").textContent = "";
-    button.disabled = true; button.textContent = "Préparation en cours…";
-    try { await api(`/api/parent/projets/${encodeURIComponent(slug)}/web`, {}, 1800000); }
-    catch (e) { $("game-parent-error").textContent = e.message; }
-    await refresh();
-  });
+  $("game-web").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/web`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
     if (!p || !confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
@@ -1039,10 +1092,11 @@
     if (!show) return;
     $("game-resume").hidden = p.phase !== "needsAdult";
     $("game-resume").disabled = p.running;
+    const webError = snapshot?.meta.slug === p.slug ? snapshot.webError : undefined;
+    $("game-web").hidden = !webError;
+    $("game-web-error").hidden = !webError;
+    $("game-web-log").textContent = webError ?? "";
     $("game-delete").disabled = p.running || p.webBuilding;
-    $("game-web").textContent = p.webBuilding ? "Préparation en cours…" : "Préparer la version web";
-    $("game-web").hidden = !["playtest", "feedback", "done"].includes(p.phase);
-    $("game-web").disabled = p.running || p.webBuilding;
   }
 
   async function showView(view) {
@@ -1095,7 +1149,7 @@
       const submit = async () => {
         try {
           const r = await api("/api/parent/connexion", { code: $("code-input").value });
-          parentSession = r.session; lastParentUse = Date.now(); dialog.close(); updateTabs(); resolve();
+          parentSession = r.session; lastParentUse = Date.now(); dialog.close(); updateTabs(); if (currentView === "play") refresh(); resolve();
         } catch (e) { $("code-error").textContent = e.message; $("code-input").select(); }
       };
       $("code-ok").onclick = submit;

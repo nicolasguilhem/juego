@@ -5,10 +5,10 @@ import { type FactoryConfig, providerById } from "./config.ts";
 import { type FactoryEvent, transition } from "./domain/factoryState.ts";
 import { Guardian } from "./guardrails/guardian.ts";
 import { Budget, type FetchLike, LlmClient } from "./llm/client.ts";
-import { HostBuilder, GameLauncher, WebBuilder, webBuildDir } from "./pipeline/builder.ts";
+import { HostBuilder, GameLauncher, WebBuilder, type WebBuildResult, webBuildDir } from "./pipeline/builder.ts";
 import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts";
 import { PointLedger } from "./pipeline/ledger.ts";
-import { deltaPlan, initialPlan } from "./pipeline/plan.ts";
+import { type PlanStep, deltaPlan, initialPlan, webFixStep } from "./pipeline/plan.ts";
 import { LlmTestReviewer } from "./pipeline/testReviewer.ts";
 import { SandboxVerifier } from "./pipeline/verifier.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -57,6 +57,9 @@ function incompleteMessage(missing: Array<{ label: string }>): string {
 const CLARIFICATION_PENDING_MESSAGE = "J'ai encore une question pour toi avant de finir ta fiche : réponds-moi dans la discussion !";
 const DRAFT_FAILED_MESSAGE = "Je n'ai pas réussi à finir cette étape cette fois-ci. Ce n'est pas de ta faute ! Réessaie dans un instant, et si ça recommence, demande à un adulte de regarder.";
 
+/** Nombre de corrections que l'agent peut tenter par fabrication quand la version web ne compile pas. */
+const MAX_WEB_REPAIRS = 2;
+
 /** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
 export class BusyError extends Error {}
 
@@ -65,6 +68,8 @@ export class Factory {
   private readonly interviewing = new Set<string>();
   /** Versions web en cours de construction : une file par projet. */
   private readonly webTasks = new Map<string, Promise<unknown>>();
+  /** Versions dont la reconstruction web a déjà été tentée par `ensureWeb`. */
+  private readonly webAttempts = new Set<string>();
   /** Étapes déjà franchies par la rédaction en cours, par projet : une page rechargée les retrouve. */
   private readonly specProgress = new Map<string, string[]>();
   readonly store: ProjectStore;
@@ -333,25 +338,35 @@ export class Factory {
   /** Phase 6 : sondage de l'enfant après avoir joué. */
   async feedbackSubmit(slug: string, survey: unknown) {
     const project = this.store.open(slug);
+    this.openFeedback(project);
+    return this.exclusiveTurn(slug, () => this.workshops(project).feedback.submit(survey));
+  }
+
+  /** Le sondage est ouvert dès que le jeu est prêt, sans attendre qu'une partie ait été lancée et fermée. */
+  private openFeedback(project: Project): void {
+    if (project.readMeta().state.phase === "playtest") this.applyEvent(project, { type: "playtestFinished" });
     this.expectPhase(project, "feedback");
-    return this.workshops(project).feedback.submit(survey);
   }
 
   /** Phase 6 : l'enfant coche les améliorations ; elles sont intégrées aux entrants puis fabriquées. */
   async feedbackChoose(slug: string, ids: string[], adultPresent: boolean) {
     const project = this.store.open(slug);
     this.expectPhase(project, "feedback");
-    project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
-    const applied = await this.workshops(project).feedback.applyChoices(ids);
-    if (!applied.ok) return applied;
-    this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
-    writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
-    return applied;
+    return this.exclusiveTurn(slug, async () => {
+      project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
+      const applied = await this.workshops(project).feedback.applyChoices(ids);
+      if (!applied.ok) return applied;
+      this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
+      writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
+      return applied;
+    });
   }
 
   /** L'enfant déclare son jeu terminé. */
   finish(slug: string): void {
-    this.applyEvent(this.store.open(slug), { type: "gameFinished" });
+    const project = this.store.open(slug);
+    this.openFeedback(project);
+    this.applyEvent(project, { type: "gameFinished" });
   }
 
   readSnapshot(slug: string) {
@@ -456,45 +471,62 @@ export class Factory {
     });
     const plan = meta.state.iteration <= 1 ? initialPlan() : deltaPlan(changes, meta.state.iteration);
 
-    let outcome;
-    try {
-      outcome = await fabrication.runPlan(plan);
-    } catch (error) {
-      if (error instanceof GuardianUnavailableError) {
-        project.journal({ kind: "paused", reason: error.message });
-        return { status: "paused", reason: error.message };
+    const needsAdult = (report: string): FabricateResult => {
+      this.applyEvent(project, { type: "buildFailed", report });
+      return { status: "needsAdult", report };
+    };
+    /** Joue des étapes ; renvoie le résultat de la fabrication si elle doit s'arrêter là. */
+    const runSteps = async (steps: PlanStep[]): Promise<FabricateResult | undefined> => {
+      let outcome;
+      try {
+        outcome = await fabrication.runPlan(steps);
+      } catch (error) {
+        if (error instanceof GuardianUnavailableError) {
+          project.journal({ kind: "paused", reason: error.message });
+          return { status: "paused", reason: error.message };
+        }
+        throw error;
       }
-      throw error;
-    }
-    if (!outcome.ok && outcome.clarification) {
-      this.applyEvent(project, { type: "clarificationNeeded" });
-      this.bus.emitProgress({ type: "clarification", kidMessage: "J'ai une question sur les règles de ton jeu : réponds-moi dans la discussion !" });
-      return { status: "clarification" };
-    }
-    if (!outcome.ok) {
-      this.applyEvent(project, { type: "buildFailed", report: outcome.report });
-      return { status: "needsAdult", report: outcome.report };
-    }
+      if (!outcome.ok && outcome.clarification) {
+        this.applyEvent(project, { type: "clarificationNeeded" });
+        this.bus.emitProgress({ type: "clarification", kidMessage: "J'ai une question sur les règles de ton jeu : réponds-moi dans la discussion !" });
+        return { status: "clarification" };
+      }
+      return outcome.ok ? undefined : needsAdult(outcome.report);
+    };
 
-    this.bus.emitProgress({ type: "building", kidMessage: "J'assemble ton jeu pour cet ordinateur" });
-    const build = await new HostBuilder(this.runner, this.config.flutter.command).build(project, meta.state.iteration);
-    if (!build.ok || !build.executable) {
-      this.applyEvent(project, { type: "buildFailed", report: build.log });
-      return { status: "needsAdult", report: build.log };
+    const stopped = await runSteps(plan);
+    if (stopped) return stopped;
+
+    for (let repairs = 0; ; repairs++) {
+      this.bus.emitProgress({ type: "building", kidMessage: "J'assemble ton jeu pour cet ordinateur" });
+      const build = await new HostBuilder(this.runner, this.config.flutter.command).build(project, meta.state.iteration);
+      if (!build.ok || !build.executable) return needsAdult(build.log);
+      // L'enfant teste son jeu dans le navigateur : il n'est prêt qu'avec sa version web.
+      this.bus.emitProgress({ type: "building", kidMessage: "Je prépare ton jeu pour que tu puisses le tester" });
+      const web = await this.prepareWeb(meta.slug);
+      if (web.ok) {
+        this.applyEvent(project, { type: "buildSucceeded" });
+        this.bus.emitProgress({ type: "buildReady", path: build.executable });
+        return { status: "ready", executable: build.executable };
+      }
+      if (!web.compileError || repairs >= MAX_WEB_REPAIRS) {
+        this.bus.emitProgress({ type: "needsAdult", kidMessage: "Je n'arrive pas à préparer ton jeu pour le test. Appelle un adulte !", report: web.log });
+        return needsAdult(web.log);
+      }
+      // Les contrôles des étapes ne compilent pas pour le navigateur : c'est ici que l'agent apprend l'erreur.
+      const prefix = `web-fix-v${meta.state.iteration}-`;
+      const done = project.readMeta().completedSteps.filter((id) => id.startsWith(prefix)).length;
+      const repair = await runSteps([webFixStep(`${prefix}${done + 1}`, web.log)]);
+      if (repair) return repair;
     }
-    this.applyEvent(project, { type: "buildSucceeded" });
-    this.bus.emitProgress({ type: "buildReady", path: build.executable });
-    // Sans attendre : l'enfant joue pendant que la version web se prépare. Son échec ne remet
-    // pas en cause le jeu construit, il est consigné au journal.
-    void this.prepareWeb(meta.slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
-    return { status: "ready", executable: build.executable };
   }
 
   /**
    * Construit la version web de la dernière version du jeu. Deux demandes pour un
    * même projet passent l'une après l'autre.
    */
-  prepareWeb(slug: string): Promise<{ ok: boolean; log: string }> {
+  prepareWeb(slug: string): Promise<WebBuildResult> {
     const previous = this.webTasks.get(slug) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(() => this.buildWeb(slug));
     this.webTasks.set(slug, task);
@@ -503,6 +535,42 @@ export class Factory {
     };
     void task.then(forget, forget);
     return task;
+  }
+
+  /**
+   * Reconstruit la version web d'un jeu prêt à tester quand elle manque ou date.
+   * Une seule tentative par version et par lancement de juego.
+   */
+  ensureWeb(slug: string): void {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    const last = meta.builds.at(-1);
+    if (!last || !["playtest", "feedback", "done"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
+    const key = `${slug}:${last.iteration}`;
+    if (this.webAttempts.has(key) || this.webVersion(slug)?.latest) return;
+    this.webAttempts.add(key);
+    void this.prepareWeb(slug)
+      .catch((error: Error) => project.journal({ kind: "webBuild", iteration: last.iteration, ok: false, log: error.message }))
+      .finally(() => this.bus.emitProgress({ type: "webBuilt", slug }));
+  }
+
+  /** Espace parent : nouvel essai de construction de la version web après un échec. */
+  retryWeb(slug: string): void {
+    const last = this.store.open(slug).readMeta().builds.at(-1);
+    if (last) this.webAttempts.delete(`${slug}:${last.iteration}`);
+    this.ensureWeb(slug);
+  }
+
+  /** Sortie du dernier essai raté, tant que la version web de la dernière version manque. */
+  webError(slug: string): string | undefined {
+    const project = this.store.open(slug);
+    const last = project.readMeta().builds.at(-1);
+    if (!last || this.isPreparingWeb(slug) || this.webVersion(slug)?.latest) return undefined;
+    const attempt = project
+      .readJournal()
+      .filter((e) => e.kind === "webBuild" && e.iteration === last.iteration)
+      .at(-1);
+    return attempt && !attempt.ok ? String(attempt.log ?? "") : undefined;
   }
 
   /** Vrai tant qu'une version web se construit pour ce projet (ou pour l'un des projets). */
@@ -515,7 +583,7 @@ export class Factory {
     await this.webTasks.get(slug)?.catch(() => undefined);
   }
 
-  private async buildWeb(slug: string): Promise<{ ok: boolean; log: string }> {
+  private async buildWeb(slug: string): Promise<WebBuildResult> {
     const project = this.store.open(slug);
     const last = project.readMeta().builds.at(-1);
     if (!last) throw new Error("Aucune version construite pour ce projet.");

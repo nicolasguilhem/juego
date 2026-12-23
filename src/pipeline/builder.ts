@@ -85,7 +85,7 @@ export class HostBuilder {
     const commit = await project.sourceGit.head();
     project.updateMeta((m) => ({
       ...m,
-      builds: [...m.builds, { iteration, platform, path: executable, commit, createdAt: new Date().toISOString() }],
+      builds: [...m.builds.filter((b) => b.iteration !== iteration), { iteration, platform, path: executable, commit, createdAt: new Date().toISOString() }],
     }));
     project.journal({ kind: "build", iteration, platform, executable, commit });
     return { ok: true, outputDir, executable, log: logs.slice(-50).join("\n") };
@@ -100,6 +100,13 @@ export function webBuildDir(project: Project): { dir: string; iteration: number 
     .find(({ dir }) => existsSync(join(dir, "index.html")));
 }
 
+export interface WebBuildResult {
+  ok: boolean;
+  log: string;
+  /** La compilation web a buté sur le code du jeu. */
+  compileError?: boolean;
+}
+
 /**
  * Construit la version web d'une révision déjà construite pour l'ordinateur. La
  * plateforme web et la police sont ajoutées dans un clone temporaire : le dépôt
@@ -111,9 +118,10 @@ export class WebBuilder {
     private readonly flutterCommand: string,
   ) {}
 
-  async build(project: Project, iteration: number, commit: string): Promise<{ ok: boolean; log: string }> {
+  async build(project: Project, iteration: number, commit: string): Promise<WebBuildResult> {
     const workDir = mkdtempSync(join(tmpdir(), "juego-web-"));
     const logs: string[] = [];
+    let compiling = false;
     try {
       const meta = project.readMeta();
       const cwd = join(workDir, "jeu");
@@ -129,7 +137,9 @@ export class WebBuilder {
       const version = await flutter(["--version", "--machine"]);
       embedRoboto(cwd, (JSON.parse(version.stdout.slice(version.stdout.indexOf("{"))) as { flutterRoot: string }).flutterRoot);
       await flutter(["pub", "get"]);
+      compiling = true;
       await flutter(["build", "web", "--release", "--no-web-resources-cdn", "--base-href", `/${meta.slug}/`]);
+      compiling = false;
       const bundle = join(cwd, "build", "web");
       if (!existsSync(join(bundle, "index.html"))) throw new Error("Dossier de build web introuvable.");
       const outputDir = join(project.buildsDir, `v${iteration}`, "web");
@@ -144,7 +154,8 @@ export class WebBuilder {
     } catch (error) {
       const log = [...logs.slice(-200), (error as Error).message].join("\n");
       project.journal({ kind: "webBuild", iteration, ok: false, log });
-      return { ok: false, log };
+      // Une erreur située dans lib/ vient du code du jeu : l'agent peut la corriger, contrairement à une panne d'outil.
+      return { ok: false, log, compileError: compiling && /\blib\/[\w/]+\.dart:\d+:\d+/.test(log) };
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
