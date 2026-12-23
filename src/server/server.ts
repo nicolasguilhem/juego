@@ -10,6 +10,7 @@ import { BusyError, Factory } from "../factory.ts";
 import { lexiconCheck } from "../guardrails/guardian.ts";
 import { NodeCommandRunner } from "../process/runner.ts";
 import type { ProgressEvent } from "../progress/events.ts";
+import type { JournalEntry } from "../storage/projectStore.ts";
 import { createGamesServer } from "./games.ts";
 import { ParentAuth, ParentAuthError } from "./parentAuth.ts";
 
@@ -367,11 +368,26 @@ function progressOf(factory: Factory, slug: string, running: boolean, parent: bo
     running,
     events,
     // Fil complet de la fabrication, relu dans le journal : le détail technique est réservé au parent.
+    step: currentStep(journal),
     feed: journal
       .filter((entry) => entry.kind === "progress" && entry.event)
       .slice(-MAX_FEED)
       .map((entry) => ({ at: entry.at, event: parent ? entry.event : kidView(entry.event as Record<string, unknown>) })),
   };
+}
+
+/** Étape du plan où en est la dernière fabrication, lue dans tout le journal (le fil est tronqué). */
+function currentStep(journal: JournalEntry[]) {
+  let step: { index: number; total: number; kidLabel: string; done: boolean } | undefined;
+  for (const entry of journal) {
+    if (entry.kind === "fabricationStarted") step = undefined;
+    if (entry.kind !== "progress") continue;
+    const event = entry.event as ProgressEvent;
+    if (event.type === "stepStarted") step = { index: event.index, total: event.total, kidLabel: event.kidLabel, done: false };
+    else if (event.type === "stepCompleted" && step) step.done = true;
+    else if (event.type === "buildReady" && step) step = { ...step, index: step.total, done: true };
+  }
+  return step;
 }
 
 /** Retire d'un événement de progression les détails techniques (rapports, sorties de commandes). */

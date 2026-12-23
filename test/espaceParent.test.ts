@@ -142,6 +142,17 @@ test("espace parent : première configuration, verrou, validations, reprise et s
   const feedParent = (await (await get(`/api/projets/${slug}/avancement`, session)).json()) as { feed: Array<{ event: Record<string, unknown> }> };
   assert.equal(feedParent.feed.at(-1)?.event.technical, "write lib/x.dart");
 
+  // Étape en cours, pour la barre de progression : relue même quand le fil est tronqué.
+  const project = blocked.store.open(slug);
+  project.journal({ kind: "progress", event: { type: "stepStarted", stepId: "7", kidLabel: "Je fabrique le menu", index: 7, total: 8 } });
+  for (let i = 0; i < 510; i++) project.journal({ kind: "progress", event: { type: "info", kidMessage: "…" } });
+  const step = async () => ((await (await get(`/api/projets/${slug}/avancement`)).json()) as { step?: unknown }).step;
+  assert.deepEqual(await step(), { index: 7, total: 8, kidLabel: "Je fabrique le menu", done: false });
+  project.journal({ kind: "progress", event: { type: "stepCompleted", stepId: "7" } });
+  assert.deepEqual(await step(), { index: 7, total: 8, kidLabel: "Je fabrique le menu", done: true });
+  project.journal({ kind: "fabricationStarted" });
+  assert.equal(await step(), undefined);
+
   // Brouillon refusé : réservé au parent, vide tant qu'aucun brouillon n'est gardé.
   assert.equal((await post(`/api/parent/projets/${slug}/brouillon`, {})).status, 401);
   assert.equal((await post(`/api/parent/projets/${slug}/brouillon/corriger`, {})).status, 401);

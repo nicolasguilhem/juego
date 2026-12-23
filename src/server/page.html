@@ -79,8 +79,13 @@
   .feed li.retry { background: color-mix(in srgb, var(--sun) 30%, var(--paper)); }
   .feed .tech { display: none; font-size: 0.85rem; color: var(--ink-soft); margin-top: 0.2rem; overflow-wrap: anywhere; }
   body.details .feed .tech { display: block; }
-  .progress { height: 14px; border-radius: 999px; background: var(--sky); overflow: hidden; margin: 0 0 1rem; }
-  .progress > div { height: 100%; width: 0; background: var(--teal); transition: width 400ms ease; }
+  .step-label { margin: 0 0 0.4rem; font-weight: 600; }
+  .progress { display: flex; gap: 4px; margin: 0 0 1rem; }
+  .progress > div { flex: 1; height: 14px; border-radius: 999px; background: var(--paper); box-shadow: inset 0 0 0 2px var(--ink-soft); transition: background-color 400ms ease; }
+  .progress > div[data-status="done"] { background: var(--teal); box-shadow: none; }
+  .progress > div[data-status="current"] { background: var(--sun); box-shadow: inset 0 0 0 2px var(--sun-deep); }
+  .working .progress > div[data-status="current"] { animation: blink 1.4s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: 0.45; } }
   .build-button { margin-top: 1rem; }
   .build-button[hidden] { display: none; }
   .actions { display: flex; flex-direction: column; gap: 0.75rem; }
@@ -104,6 +109,7 @@
   @media (prefers-reduced-motion: reduce) {
     .loader .spinner { animation-duration: 3s; }
     .progress > div { transition: none; }
+    .working .progress > div[data-status="current"] { animation: none; }
     .station[data-status="current"] .flag { animation: none; }
   }
 
@@ -269,7 +275,10 @@
     </div>
 
     <div class="panel" id="panel-feed">
-      <div class="progress" role="progressbar" aria-label="Avancement de la fabrication" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
+      <div id="steps" hidden>
+        <p class="step-label" id="step-label" aria-live="polite"></p>
+        <div class="progress" id="bar" role="progressbar" aria-label="Avancement de la fabrication" aria-valuemin="0"></div>
+      </div>
       <ol class="feed" id="feed" aria-label="Ce que fait juego"></ol>
     </div>
 
@@ -679,6 +688,28 @@
     done: "Bravo, ton jeu est terminé ! 🎉",
   };
 
+  const MAKING = "Je fabrique ton jeu !";
+
+  /* La barre de fabrication : une case par étape du plan. `step` absent : rien à montrer. */
+  let currentStep = null;
+  function renderSteps(step) {
+    currentStep = step ?? null;
+    $("steps").hidden = !step;
+    if (!step) return;
+    const completed = step.done ? step.index : step.index - 1;
+    const label = `Étape ${step.index} sur ${step.total} : ${step.kidLabel}`;
+    $("step-label").textContent = label;
+    const bar = $("bar");
+    bar.setAttribute("aria-valuemax", step.total);
+    bar.setAttribute("aria-valuenow", completed);
+    bar.setAttribute("aria-valuetext", label);
+    bar.replaceChildren(...Array.from({ length: step.total }, (_, i) => {
+      const cell = document.createElement("div");
+      cell.dataset.status = i < completed ? "done" : i === step.index - 1 ? "current" : "todo";
+      return cell;
+    }));
+  }
+
   function renderWebPlay(info, phase) {
     const url = ["playtest", "feedback", "done"].includes(phase) ? info.webUrl : undefined;
     const building = info.webBuilding && !url;
@@ -715,7 +746,7 @@
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderWebPlay(snapshot, phase);
-    $("now").textContent = NOW[phase] ?? "";
+    $("now").textContent = phase === "implementing" && project.running ? MAKING : NOW[phase] ?? "";
     if (isSpecChat(phase) || phase === "designInterview") {
             renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
       if ((isSpecChat(phase) ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(isSpecChat(phase) ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
@@ -870,6 +901,7 @@
     feedKey = key;
     $("feed").replaceChildren();
     for (const entry of data.feed) onEvent(entry.event, true);
+    renderSteps(data.step);
   }
   function scheduleFeedReload() {
     clearTimeout(feedTimer);
@@ -885,13 +917,14 @@
 
   function onEvent(e, replay) {
     switch (e.type) {
-      case "stepStarted": if (!replay) { $("now").textContent = e.kidLabel; $("bar").style.width = Math.round(((e.index - 1) / e.total) * 100) + "%"; } addFeed(`Étape ${e.index} sur ${e.total} : ${e.kidLabel}`); break;
+      case "stepStarted": if (!replay) { $("now").textContent = MAKING; renderSteps(e); } addFeed(`Étape ${e.index} sur ${e.total} : ${e.kidLabel}`); break;
       case "attempt": if (e.attempt > 1) addFeed(`Nouvel essai (${e.attempt} sur ${e.maxAttempts})`, "", "retry"); break;
       case "agentActivity": addFeed(e.kidMessage, e.technical); break;
       case "checking": addFeed(e.kidMessage + "…"); break;
       case "checkResult": addFeed(e.kidMessage, (e.details ?? []).join("\n"), e.ok ? "success" : "retry"); break;
+      case "stepCompleted": if (!replay && currentStep) renderSteps({ ...currentStep, done: true }); break;
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
-      case "buildReady": if (!replay) $("bar").style.width = "100%"; addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
+      case "buildReady": if (!replay && currentStep) renderSteps({ ...currentStep, index: currentStep.total, done: true }); addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
       case "clarification": addFeed(e.kidMessage, "", "retry"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); if (!replay) refresh(); break;
