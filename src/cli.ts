@@ -72,7 +72,7 @@ function printProposals(proposals: Array<{ id: string; kind: string; kidText: st
     return;
   }
   for (const p of proposals) console.log(`${p.id.padEnd(4)} [${p.kind}] ${p.kidText}`);
-  console.log("\nChoisis avec : juego retours <projet> --choisir p1,p2 [--adulte]");
+  console.log("\nChoisis (3 au maximum) avec : juego retours <projet> --choisir p1,p2 [--adulte]");
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -189,6 +189,8 @@ async function main(argv: string[]): Promise<number> {
         }
         for (const change of applied.changes) console.log(`OK  ${change}`);
         console.log("\nChangements enregistrés. Lance « juego fabriquer » pour les intégrer.");
+        if (factory.feedbackProposals(target).some((p) => p.leftover))
+          console.log("Des idées restent de côté : après la fabrication, « juego retours » les propose à nouveau.");
         return 0;
       }
       if (values.smiley !== undefined) {
