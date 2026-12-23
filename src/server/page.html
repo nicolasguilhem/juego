@@ -442,6 +442,7 @@
 
   function renderChat(entries) {
     const chat = $("chat");
+    const position = chat.scrollTop; // redessiner la liste la ramènerait en haut
     chat.innerHTML = "";
     for (const e of entries) {
       const li = document.createElement("li");
@@ -453,12 +454,19 @@
     if (isSpecChat(snapshot?.meta.state.phase)) for (const text of snapshot.specProgress) appendStep(text);
     const last = entries.filter((e) => e.from === "factory").at(-1);
     renderQuick(last && last.quickReplies ? last.quickReplies : []);
+    chat.scrollTop = position;
     scrollChatToBottom();
   }
 
-  // Sans effet tant que le panneau est masqué (scrollHeight = 0) : à rappeler après show("panel-chat").
+  /* La discussion ne descend qu'à l'arrivée d'un nouveau message : sinon on laisse relire les précédents. */
+  let chatSeen = "";
+  // Sans effet tant que le panneau est masqué : à rappeler après show("panel-chat").
   function scrollChatToBottom() {
     const chat = $("chat");
+    if (!chat.clientHeight) return;
+    const seen = JSON.stringify([currentProject()?.slug, ...[...chat.children].map((li) => li.textContent)]);
+    if (seen === chatSeen) return;
+    chatSeen = seen;
     chat.scrollTop = chat.scrollHeight;
   }
 
@@ -541,12 +549,14 @@
   }
 
   function setAwaiting(on) {
+    const chat = $("chat");
+    const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 4;
     awaitingReply = on;
     $("quick").hidden = on;
     for (const el of [$("message"), $("send"), $("rejected-open"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
     updateDraftButton();
-    // Les suggestions et l'aide changent la hauteur de la discussion : on recale le bas.
-    scrollChatToBottom();
+    // Les suggestions et l'aide changent la hauteur de la discussion : on recale le bas, s'il était affiché.
+    if (atBottom) chat.scrollTop = chat.scrollHeight;
   }
 
   /** Le bouton de sauvegarde n'est actif que si le serveur annonce la fiche complète et qu'aucune action n'est en cours. */
@@ -1004,6 +1014,7 @@
 
   async function showView(view) {
     currentView = view;
+    chatSeen = ""; // en revenant sur l'onglet, la discussion s'ouvre sur le dernier message
     for (const v of VIEWS) $("view-" + v).classList.toggle("visible", v === view);
     updateTabs();
     if (view === "start") renderStart();
