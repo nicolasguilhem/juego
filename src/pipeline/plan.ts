@@ -150,6 +150,21 @@ Tous les tests doivent passer, y compris ceux des itérations précédentes.`,
   ];
 }
 
+/** Réparation d'un jeu qui se construit pour l'ordinateur mais pas pour le navigateur. */
+export function webFixStep(id: string, log: string): PlanStep {
+  return {
+    id,
+    title: "Correction de la version navigateur",
+    kidLabel: "Je répare ton jeu pour que tu puisses le tester",
+    tier: "frontier",
+    prompt: `${COMMON}
+Le jeu passe les tests et se construit pour l'ordinateur, mais « flutter build web » échoue. Corrige le code de lib/ pour qu'il compile aussi pour le navigateur (dart2js : par exemple, aucun entier littéral au-delà de 2^53), sans changer les règles ni modifier les tests verrouillés.
+Fin de la sortie de la construction web :
+${log.slice(-3000)}`,
+    criteria: { analyze: true, tests: "pass", coreCoverage: 100 },
+  };
+}
+
 /** Consignes permanentes de l'agent (fichier AGENTS.md global dans la sandbox). */
 export function buildAgentsMd(input: { gameName: string; dartPackage: string; lockedPaths: string[] }): string {
   const locked = input.lockedPaths.length > 0 ? input.lockedPaths.map((p) => `- ${p}`).join("\n") : "- (aucun pour l'instant)";

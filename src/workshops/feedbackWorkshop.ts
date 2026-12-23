@@ -79,7 +79,10 @@ export class FeedbackWorkshop {
     }
     writeFileSync(join(project.feedbackDir, `sondage-iteration-${iteration}.json`), `${JSON.stringify(survey, null, 2)}\n`);
 
-    const crash = project.readJournal().filter((e) => e.kind === "gameClosed" && e.crashed).at(-1);
+    // Seul un plantage de la version actuelle compte : ceux d'avant la dernière construction sont peut-être réparés.
+    const journal = project.readJournal();
+    const sinceBuild = journal.slice(journal.map((e) => e.kind).lastIndexOf("build") + 1);
+    const crash = sinceBuild.filter((e) => e.kind === "gameClosed" && e.crashed).at(-1);
     const spec = readFileSync(project.specificationPath, "utf8");
     const result = await llm.chatJson("feedbackAnalyst", [
       {

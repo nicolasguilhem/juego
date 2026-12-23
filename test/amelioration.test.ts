@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stationOf } from "../src/domain/factoryState.ts";
 import { Factory } from "../src/factory.ts";
 import { initialPlan } from "../src/pipeline/plan.ts";
 import { type CommandRunner, NodeCommandRunner } from "../src/process/runner.ts";
+import type { ProgressEvent } from "../src/progress/events.ts";
 import { startServer } from "../src/server/server.ts";
+import { FakeSandboxRunner, verifyOutput } from "./helpers/fakeSandbox.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
 import { makeTempDir } from "./helpers/tmp.ts";
 
@@ -14,7 +17,7 @@ const ARCH = new URL("../docs/exemples/architecture-technique.md", import.meta.u
 const SPEC = new URL("../docs/exemples/specification-mastermind.md", import.meta.url);
 
 /** Flutter simulé ; git reste le vrai binaire. `web` décide du sort de la construction web. */
-function flutterRunner(outcome: { web: boolean }): CommandRunner {
+function flutterRunner(outcome: { web: boolean; webOutput?: string }): CommandRunner {
   const real = new NodeCommandRunner();
   const root = makeTempDir("flutter-");
   const fonts = join(root, "bin", "cache", "artifacts", "material_fonts");
@@ -23,6 +26,8 @@ function flutterRunner(outcome: { web: boolean }): CommandRunner {
   return {
     run: async (command, args, options) => {
       if (command !== "flutter") return real.run(command, args, options);
+      // La sortie d'erreur passe ligne à ligne, comme avec le vrai flutter.
+      if (args[1] === "web" && !outcome.web) for (const line of (outcome.webOutput ?? "").split("\n")) options?.onStdoutLine?.(line);
       const cwd = options?.cwd ?? "";
       const out = (stdout = "", exitCode = 0) => ({ exitCode, stdout, stderr: "", stdoutBuffer: Buffer.from(stdout), timedOut: false });
       if (args[0] === "--version") return out(JSON.stringify({ flutterRoot: root }));
@@ -33,7 +38,8 @@ function flutterRunner(outcome: { web: boolean }): CommandRunner {
         writeFileSync(join(bundle, "jeu"), "binaire");
       }
       if (args[0] === "build" && args[1] === "web") {
-        if (!outcome.web) return out("", 1);
+        if (!outcome.web) return out(outcome.webOutput ?? "", 1);
+
         mkdirSync(join(cwd, "build", "web"), { recursive: true });
         writeFileSync(join(cwd, "build", "web", "index.html"), "<p>jeu</p>");
       }
@@ -108,4 +114,70 @@ test("améliorer : un seul envoi lance la fabrication, le second est refusé", a
   assert.equal(project.readJournal().filter((e) => e.kind === "feedbackApplied").length, 1);
   release();
   await server.close();
+});
+
+test("version web qui ne compile pas : l'agent reçoit l'erreur, corrige, et le jeu est prêt", async () => {
+  const outcome = { web: false, webOutput: "lib/ui/app.dart:3:11:\nError: The integer literal can't be represented exactly in JavaScript." };
+  const flutter = flutterRunner(outcome);
+  const prompts: string[] = [];
+  const sandbox = new FakeSandboxRunner({
+    agent: ({ dir, prompt }) => {
+      prompts.push(prompt);
+      writeFileSync(join(dir, "lib", "correction.dart"), "const correction = 1;\n");
+      outcome.web = true;
+    },
+    verify: () => verifyOutput({}),
+  });
+  const runner: CommandRunner = { run: (command, args, options) => (command === "sbx" ? sandbox : flutter).run(command, args, options) };
+  const accept = async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ decision: "accept" }) } }] }));
+  const { project, slug } = await readyToBuild({ web: true });
+  const factory = new Factory({ ...TEST_CONFIG, projectsDir: join(project.root, "..") }, runner, { env: { TEST_KEY: "k" }, rootHome: "/inexistant", fetch: accept });
+
+  const result = await factory.fabricate(slug);
+  assert.equal(result.status, "ready", JSON.stringify(result));
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /represented exactly in JavaScript/);
+  assert.ok(project.readMeta().completedSteps.includes("web-fix-v1-1"));
+  assert.equal(project.readMeta().builds.length, 1, "une seule version par itération");
+});
+
+test("jeu prêt sans version web : la cause est gardée, l'adulte relance, la page est prévenue", async () => {
+  const outcome = { web: true };
+  const { factory, project, slug } = await readyToBuild(outcome);
+  await factory.fabricate(slug);
+  const { rmSync } = await import("node:fs");
+  rmSync(factory.webDir(slug)!, { recursive: true });
+  const events: ProgressEvent[] = [];
+  factory.bus.onProgress((e) => events.push(e));
+  const settled = () => new Promise((done) => setImmediate(done));
+
+  outcome.web = false;
+  factory.ensureWeb(slug);
+  await factory.webSettled(slug);
+  await settled();
+  assert.match(factory.webError(slug) ?? "", /flutter build a échoué/);
+  assert.ok(events.some((e) => e.type === "webBuilt" && e.slug === slug));
+  factory.ensureWeb(slug);
+  assert.equal(factory.isPreparingWeb(slug), false, "pas de nouvel essai automatique");
+
+  outcome.web = true;
+  factory.retryWeb(slug);
+  await factory.webSettled(slug);
+  assert.equal(factory.webError(slug), undefined);
+  assert.equal(factory.webVersion(slug)?.latest, true);
+  assert.equal(project.readMeta().state.phase, "playtest");
+});
+
+test("port des jeux occupé : un autre port est ouvert et le lien de test reste proposé", async () => {
+  const { factory, slug } = await readyToBuild({ web: true });
+  await factory.fabricate(slug);
+  const port = 47000 + Math.floor(Math.random() * 1000);
+  const other = createServer();
+  await new Promise<void>((done) => other.listen(port + 1, "127.0.0.1", done));
+  const server = await startServer(factory, port);
+  const { webUrl } = (await (await fetch(`http://127.0.0.1:${port}/api/projets/${slug}`)).json()) as { webUrl: string };
+  assert.notEqual(new URL(webUrl).port, String(port + 1));
+  assert.equal((await fetch(webUrl)).status, 200);
+  await server.close();
+  other.close();
 });

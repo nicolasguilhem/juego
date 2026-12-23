@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,7 +151,8 @@ export function startServer(
         }
         if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
         if (gamesListening) need().ensureWeb(slug);
-        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), task: running.get(slug), ...webInfo(slug, req) });
+        const webError = isParent(req) ? need().webError(slug) : undefined;
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), task: running.get(slug), ...webInfo(slug, req), webError });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
@@ -259,6 +261,10 @@ export function startServer(
         need().resumeAfterAdult(slug);
         return { body: { ok: true } };
       }
+      if (parts[2] === "web") {
+        need().retryWeb(slug);
+        return { body: { ok: true } };
+      }
       if (parts[2] === "brouillon") {
         if (parts[3] === "corriger") return { body: await need().specRepair(slug) };
         return { body: need().specRejectedDraft(slug) ?? { markdown: null, issues: [] } };
@@ -283,7 +289,9 @@ export function startServer(
     return status;
   }
 
-  const gamesPort = options.gamesPort ?? port + 1;
+  const wantedGamesPort = options.gamesPort ?? port + 1;
+  /* Port réellement ouvert : un autre que celui voulu s'il était occupé. */
+  let gamesPort = wantedGamesPort;
   const host = options.lan ? "0.0.0.0" : "127.0.0.1";
   const games = createGamesServer(
     (slug) => factory?.webDir(slug),
@@ -315,19 +323,29 @@ export function startServer(
             }),
         }),
       );
-    // Port des jeux occupé : l'interface démarre quand même, sans lien pour jouer dans le navigateur.
-    const unavailable = (error: Error) => {
-      console.log(`Jeux dans le navigateur indisponibles (port ${gamesPort}) : ${error.message}`);
-      ready();
+    // Port des jeux occupé : un des suivants, sinon n'importe quel port libre, pour que l'enfant puisse toujours tester.
+    const candidates = [0, 1, 2, 3, 4, 5].map((i) => wantedGamesPort + i).filter((p) => p !== port && p <= 65535);
+    candidates.push(0);
+    const listen = (index: number) => {
+      const listening = () => {
+        games.off("error", unavailable);
+        gamesPort = (games.address() as AddressInfo).port;
+        gamesListening = true;
+        // Une erreur plus tardive est seulement signalée : `ready` ne doit pas être rappelé.
+        games.on("error", (error) => console.log(`Serveur des jeux : ${error.message}`));
+        ready();
+      };
+      const unavailable = (error: Error) => {
+        games.off("listening", listening);
+        console.log(`Port des jeux ${candidates[index]} indisponible : ${error.message}`);
+        if (index + 1 < candidates.length) listen(index + 1);
+        else ready();
+      };
+      games.once("error", unavailable);
+      games.once("listening", listening);
+      games.listen(candidates[index], host);
     };
-    games.once("error", unavailable);
-    games.listen(gamesPort, host, () => {
-      gamesListening = true;
-      // Une erreur plus tardive est seulement signalée : `ready` ne doit pas être rappelé.
-      games.off("error", unavailable);
-      games.on("error", (error) => console.log(`Serveur des jeux : ${error.message}`));
-      ready();
-    });
+    listen(0);
   });
 }
 

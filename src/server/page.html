@@ -312,7 +312,7 @@
       <p id="play-note" role="status" hidden></p>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
-    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
+    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -655,8 +655,10 @@
     renderSurveyState();
   }
 
-  /* Demande de sondage ou d'amélioration partie d'ici et sans réponse : { slug, task }. */
-  let surveyRequest = null;
+  /* Demandes de sondage ou d'amélioration parties d'ici et sans réponse : jeu → tâche. */
+  const surveyRequests = new Map();
+  /* Jeu et version pour lesquels l'enfant a rouvert le questionnaire malgré des propositions. */
+  let rephrasing = "";
   /* Jeu et version auxquels appartiennent le texte saisi et le message affiché. */
   let surveyOwner = "";
   let shownProposals = "";
@@ -672,13 +674,14 @@
       document.querySelectorAll("input[name=smiley]").forEach((i) => { i.checked = false; });
       $("survey-error").textContent = "";
     }
-    const task = surveyRequest?.slug === slug ? surveyRequest.task : snapshot.task;
+    const task = surveyRequests.get(slug) ?? snapshot.task;
     const waiting = task === "survey" ? "J'analyse tes idées…" : task === "apply" ? "J'ajoute tes idées à ton jeu, ça prend un petit moment…" : "";
     $("survey-loader-text").textContent = waiting;
     $("survey-loader").classList.toggle("visible", Boolean(waiting));
     const proposals = snapshot.proposals;
-    $("survey-form").hidden = Boolean(waiting) || proposals.length > 0;
-    $("proposals").hidden = Boolean(waiting) || proposals.length === 0;
+    const form = proposals.length === 0 || rephrasing === owner;
+    $("survey-form").hidden = Boolean(waiting) || !form;
+    $("proposals").hidden = Boolean(waiting) || form;
     // Redessiner à chaque rafraîchissement décocherait les cases.
     const key = owner + JSON.stringify(proposals);
     if (key === shownProposals) return;
@@ -698,6 +701,9 @@
     const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
     b.addEventListener("click", chooseProposals);
     box.appendChild(b);
+    const other = document.createElement("button"); other.type = "button"; other.className = "secondary"; other.textContent = "Raconter autre chose";
+    other.addEventListener("click", () => { rephrasing = surveyOwner; $("survey-error").textContent = ""; renderSurveyState(); });
+    box.appendChild(other);
   }
 
   function renderActions(project) {
@@ -777,11 +783,15 @@
       fresh = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     } while (seen !== specStepCount + specDoneCount);
     snapshot = fresh;
+    renderGameParent();
     followDraft(snapshot.specProgress);
     loadFeed(project.slug, project.running).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderPlay(snapshot, phase);
-    $("now").textContent = phase === "implementing" && project.running ? making() : NOW[phase] ?? "";
+    $("now").textContent = phase !== "implementing" ? NOW[phase] ?? ""
+      : project.running ? making()
+      : project.iteration > 1 ? "L'amélioration de ton jeu s'est arrêtée. Il faut la reprendre !"
+      : NOW.implementing;
     if (isSpecChat(phase) || phase === "designInterview") {
             renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
       if ((isSpecChat(phase) ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(isSpecChat(phase) ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
@@ -889,16 +899,17 @@
 
   async function sendSurvey() {
     const slug = currentSlug();
-    if (surveyRequest) return;
+    if (surveyRequests.has(slug)) return;
     const smiley = Number(document.querySelector("input[name=smiley]:checked")?.value ?? 0);
     if (!smiley) { $("survey-error").textContent = "Choisis d'abord un smiley !"; return; }
     $("survey-error").textContent = "";
     const survey = { smiley, loved: $("loved").value, annoyed: $("annoyed").value, wish: $("wish").value, bug: $("bug").value };
-    surveyRequest = { slug, task: "survey" };
+    surveyRequests.set(slug, "survey");
     renderSurveyState();
     let message = "";
     try {
       const result = await api(`/api/projets/${encodeURIComponent(slug)}/retours/sondage`, { survey });
+      if (result.proposals.length) rephrasing = "";
       const later = result.ideasForLater?.length ? "J'ai rangé certaines idées dans ta boîte à idées pour plus tard !" : "";
       message = result.kidMessage ?? (result.proposals.length ? later : later || "Je n'ai rien trouvé à changer. Raconte-moi autre chose !");
     } catch (e) { message = e.message; }
@@ -907,11 +918,11 @@
 
   function chooseProposals() {
     const slug = currentSlug();
-    if (surveyRequest) return;
+    if (surveyRequests.has(slug)) return;
     const ids = [...document.querySelectorAll("#proposals input:checked")].map((i) => i.value);
     if (ids.length === 0) { $("survey-error").textContent = "Coche au moins une idée."; return; }
     $("survey-error").textContent = "";
-    surveyRequest = { slug, task: "apply" };
+    surveyRequests.set(slug, "apply");
     renderSurveyState();
     api(`/api/projets/${encodeURIComponent(slug)}/retours/choix`, { ids })
       .then((result) => (result.ok ? "" : result.issues[0]), (e) => e.message)
@@ -921,7 +932,7 @@
   /* L'indicateur reste affiché jusqu'à ce que la page connaisse le résultat. */
   async function finishSurveyRequest(slug, message) {
     try { await refresh(); } catch (e) { /* le prochain tour rafraîchira */ }
-    surveyRequest = null;
+    surveyRequests.delete(slug);
     if (slug !== currentSlug()) return;
     if (snapshot && ["playtest", "feedback"].includes(snapshot.meta.state.phase)) renderSurveyState();
     $("survey-error").textContent = message;
@@ -974,6 +985,7 @@
       case "stepCompleted": if (!replay && currentStep) renderSteps({ ...currentStep, done: true }); break;
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": if (!replay && currentStep) renderSteps({ ...currentStep, index: currentStep.total, done: true }); addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
+      case "webBuilt": if (!replay && e.slug === currentSlug()) refresh(); break;
       case "clarification": addFeed(e.kidMessage, "", "retry"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); if (!replay) refresh(); break;
@@ -1000,7 +1012,7 @@
   $("reason-cancel").addEventListener("click", () => $("reason-dialog").close());
   $("survey-send").addEventListener("click", sendSurvey);
   $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
-  $("finish").addEventListener("click", async () => { await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
+  $("finish").addEventListener("click", async () => { if (!confirm("Ton jeu est vraiment fini ? Tu ne pourras plus l'améliorer.")) return; await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
   $("new-create").addEventListener("click", async () => {
     $("new-error").textContent = "";
     try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
@@ -1010,6 +1022,7 @@
   $("back").addEventListener("click", goHome);
   $("title").addEventListener("click", goHome);
   $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
+  $("game-web").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/web`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
     if (!p || !confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
@@ -1079,6 +1092,10 @@
     if (!show) return;
     $("game-resume").hidden = p.phase !== "needsAdult";
     $("game-resume").disabled = p.running;
+    const webError = snapshot?.meta.slug === p.slug ? snapshot.webError : undefined;
+    $("game-web").hidden = !webError;
+    $("game-web-error").hidden = !webError;
+    $("game-web-log").textContent = webError ?? "";
     $("game-delete").disabled = p.running || p.webBuilding;
   }
 
@@ -1132,7 +1149,7 @@
       const submit = async () => {
         try {
           const r = await api("/api/parent/connexion", { code: $("code-input").value });
-          parentSession = r.session; lastParentUse = Date.now(); dialog.close(); updateTabs(); resolve();
+          parentSession = r.session; lastParentUse = Date.now(); dialog.close(); updateTabs(); if (currentView === "play") refresh(); resolve();
         } catch (e) { $("code-error").textContent = e.message; $("code-input").select(); }
       };
       $("code-ok").onclick = submit;

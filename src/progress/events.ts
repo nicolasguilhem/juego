@@ -32,6 +32,8 @@ export type ProgressEvent =
   | { type: "clarification"; kidMessage: string }
   | { type: "gameClosed"; exitCode: number }
   | { type: "info"; kidMessage: string }
+  /* Fin d'une reconstruction web hors fabrication, réussie ou non : la page se met à jour. */
+  | { type: "webBuilt"; slug: string }
   /* `index` : rang de l'étape dans la rédaction, pour qu'une page ne l'affiche pas deux fois. */
   | { type: "specStep"; slug: string; step: SpecStep; attempt: number; index: number; kidMessage: string }
   /* `kidMessage` : présent seulement si la rédaction a échoué. */
