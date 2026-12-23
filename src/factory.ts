@@ -14,7 +14,7 @@ import { SandboxVerifier } from "./pipeline/verifier.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { RecordingRunner } from "./process/recordingRunner.ts";
 import type { CommandRunner } from "./process/runner.ts";
-import { ProgressBus } from "./progress/events.ts";
+import { ProgressBus, type SpecStep, specStepMessage } from "./progress/events.ts";
 import { Sbx } from "./sandbox/sbx.ts";
 import { type Project, type ProjectMeta, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
@@ -65,6 +65,8 @@ export class Factory {
   private readonly interviewing = new Set<string>();
   /** Versions web en cours de construction : une file par projet. */
   private readonly webTasks = new Map<string, Promise<unknown>>();
+  /** Étapes déjà franchies par la rédaction en cours, par projet : une page rechargée les retrouve. */
+  private readonly specProgress = new Map<string, string[]>();
   readonly store: ProjectStore;
   readonly bus: ProgressBus;
   readonly sbx: Sbx;
@@ -147,10 +149,10 @@ export class Factory {
     return this.store.create({ name, architecturePath });
   }
 
-  private workshops(project: Project) {
+  private workshops(project: Project, onStep?: (step: SpecStep, attempt: number) => void) {
     const llm = this.llmFor(project);
     const guardian = new Guardian({ llm });
-    const spec = new SpecWorkshop({ project, llm, guardian, exampleSpecPath: EXAMPLE_SPEC_PATH });
+    const spec = new SpecWorkshop({ project, llm, guardian, exampleSpecPath: EXAMPLE_SPEC_PATH, onStep });
     const design = new DesignWorkshop({ project, llm, guardian });
     const feedback = new FeedbackWorkshop({ project, llm, guardian, design });
     return { spec, design, feedback };
@@ -204,47 +206,64 @@ export class Factory {
     const project = this.store.open(slug);
     this.expectPhase(project, "specInterview", "buildClarification");
     const building = project.readMeta().state.phase === "buildClarification";
-    const { spec } = this.workshops(project);
+    const { spec } = this.workshops(project, (step, attempt) => {
+      const kidMessage = specStepMessage(step, attempt);
+      const steps = [...(this.specProgress.get(slug) ?? []), kidMessage];
+      this.specProgress.set(slug, steps);
+      project.journal({ kind: "specStep", step, attempt });
+      this.bus.emitProgress({ type: "specStep", slug, step, attempt, index: steps.length - 1, kidMessage });
+    });
     let seed = fromRejected ? spec.rejectedDraft() : undefined;
     if (fromRejected && !seed) throw new Error("Aucun brouillon à corriger pour ce jeu.");
     return this.exclusiveTurn(slug, async () => {
-      const sheet = spec.files.readSheet(SPEC_SLOTS);
-      if (!isComplete(sheet, SPEC_SLOTS)) {
-        const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
-        return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
-      }
-      if (!fromRejected && spec.readClarifications()) {
-        if (spec.hasOpenClarification()) {
-          const question = spec.repostOpenClarification();
-          return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const, pending: true as const, question };
+      // Une page qui n'a pas lancé la sauvegarde n'apprend son échec que par `specDone`.
+      let failure: string | undefined = DRAFT_FAILED_MESSAGE;
+      try {
+        const sheet = spec.files.readSheet(SPEC_SLOTS);
+        if (!isComplete(sheet, SPEC_SLOTS)) {
+          const missing = missingSlots(sheet, SPEC_SLOTS).map((m) => ({ id: m.id, label: m.label }));
+          return { ok: false as const, issues: [incompleteMessage(missing)], missing: missing.map((m) => m.label) };
         }
-        seed = spec.clarifiedSeed();
-      }
-      // Question née pendant la fabrication : la réponse devient aussi une correction des tests.
-      if (building) {
-        const answered = (spec.readClarifications()?.items ?? []).flatMap((i) => {
-          const id = /^\[fabrication P(\d+)\]/.exec(i.source)?.[1];
-          return id && i.answer !== undefined ? [{ id: Number(id), answer: i.answer }] : [];
-        });
-        PointLedger.load(project, "2a-tests-noyau").recordAnswers(answered);
-      }
-      // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
-      const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
-      if (!drafted.ok && drafted.clarifications) return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
-      if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
-      if (building) {
-        // Pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même. La spécification
-        // est déjà enregistrée : un échec de la carte d'identité ne doit pas retenir la fabrication.
-        this.applyEvent(project, { type: "clarificationsAnswered" });
-        const card = await spec.kidCard().catch((error: unknown) => {
-          project.journal({ kind: "kidCardFailed", error: error instanceof Error ? error.message : String(error) });
-          return spec.readCard();
-        });
+        if (!fromRejected && spec.readClarifications()) {
+          if (spec.hasOpenClarification()) {
+            const question = spec.repostOpenClarification();
+            return { ok: false as const, issues: [CLARIFICATION_PENDING_MESSAGE], kidMessage: CLARIFICATION_PENDING_MESSAGE, clarification: true as const, pending: true as const, question };
+          }
+          seed = spec.clarifiedSeed();
+        }
+        // Question née pendant la fabrication : la réponse devient aussi une correction des tests.
+        if (building) {
+          const answered = (spec.readClarifications()?.items ?? []).flatMap((i) => {
+            const id = /^\[fabrication P(\d+)\]/.exec(i.source)?.[1];
+            return id && i.answer !== undefined ? [{ id: Number(id), answer: i.answer }] : [];
+          });
+          PointLedger.load(project, "2a-tests-noyau").recordAnswers(answered);
+        }
+        // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
+        const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
+        if (!drafted.ok && drafted.clarifications) {
+          failure = undefined;
+          return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
+        }
+        if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
+        if (building) {
+          // Pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même. La spécification
+          // est déjà enregistrée : un échec de la carte d'identité ne doit pas retenir la fabrication.
+          this.applyEvent(project, { type: "clarificationsAnswered" });
+          const card = await spec.kidCard().catch((error: unknown) => {
+            project.journal({ kind: "kidCardFailed", error: error instanceof Error ? error.message : String(error) });
+            return spec.readCard();
+          });
+          failure = undefined;
+          return { ok: true as const, card };
+        }
+        const card = await spec.kidCard();
+        this.applyEvent(project, { type: "specReady" });
+        failure = undefined;
         return { ok: true as const, card };
+      } finally {
+        if (this.specProgress.delete(slug)) this.bus.emitProgress({ type: "specDone", slug, ...(failure ? { kidMessage: failure } : {}) });
       }
-      const card = await spec.kidCard();
-      this.applyEvent(project, { type: "specReady" });
-      return { ok: true as const, card };
     });
   }
 
@@ -353,6 +372,7 @@ export class Factory {
       designChat: w.design.files.readHistory(meta.state.iteration),
       specSheet,
       designSheet,
+      specProgress: this.specProgress.get(slug) ?? [],
       specComplete: isComplete(specSheet, SPEC_SLOTS),
       designComplete: isComplete(designSheet, DESIGN_SLOTS),
       finishLabels: { spec: SPEC_FINISH_LABEL, design: DESIGN_FINISH_LABEL },

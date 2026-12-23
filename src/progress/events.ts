@@ -1,6 +1,24 @@
 import { EventEmitter } from "node:events";
 import type { AgentEvent } from "../agent/opencode.ts";
 
+/** Étapes de la vérification et sauvegarde de la fiche du jeu (fin de la phase 1). */
+export type SpecStep = "write" | "form" | "examples" | "rules" | "question" | "guardian" | "save" | "card";
+
+const SPEC_STEP_MESSAGES: Record<SpecStep, string> = {
+  write: "J'écris la fiche de ton jeu",
+  form: "Je vérifie que rien ne manque",
+  examples: "Je refais les calculs de tes exemples",
+  rules: "Je relis les règles",
+  question: "Je prépare une question pour toi",
+  guardian: "Je vérifie que tout convient",
+  save: "Je sauvegarde ta fiche",
+  card: "Je prépare la carte d'identité de ton jeu",
+};
+
+export function specStepMessage(step: SpecStep, attempt: number): string {
+  return step === "write" && attempt > 1 ? `Je corrige ce qui n'allait pas (essai ${attempt})` : SPEC_STEP_MESSAGES[step];
+}
+
 export type ProgressEvent =
   | { type: "stepStarted"; stepId: string; kidLabel: string; index: number; total: number }
   | { type: "attempt"; stepId: string; attempt: number; maxAttempts: number }
@@ -13,7 +31,11 @@ export type ProgressEvent =
   | { type: "needsAdult"; kidMessage: string; report: string }
   | { type: "clarification"; kidMessage: string }
   | { type: "gameClosed"; exitCode: number }
-  | { type: "info"; kidMessage: string };
+  | { type: "info"; kidMessage: string }
+  /* `index` : rang de l'étape dans la rédaction, pour qu'une page ne l'affiche pas deux fois. */
+  | { type: "specStep"; slug: string; step: SpecStep; attempt: number; index: number; kidMessage: string }
+  /* `kidMessage` : présent seulement si la rédaction a échoué. */
+  | { type: "specDone"; slug: string; kidMessage?: string };
 
 export class ProgressBus extends EventEmitter {
   emitProgress(event: ProgressEvent): void {
