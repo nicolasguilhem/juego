@@ -55,7 +55,8 @@ export function startServer(
   let factory: Factory | null = null;
   let detach: (() => void) | undefined;
   const clients = new Set<ServerResponse>();
-  const running = new Set<string>();
+  /** Tâche en cours par projet ; la page s'en sert pour montrer le bon indicateur après un rechargement. */
+  const running = new Map<string, Task>();
 
   const useFactory = (next: Factory) => {
     detach?.();
@@ -75,12 +76,22 @@ export function startServer(
   /** Lance une tâche longue en arrière-plan, une seule à la fois par projet. */
   const background = (slug: string, task: () => Promise<unknown>) => {
     const owner = need();
-    running.add(slug);
+    running.set(slug, "fabrication");
     task()
       .catch((error: Error) =>
         owner.bus.emitProgress({ type: "needsAdult", kidMessage: "Quelque chose s'est mal passé. Appelle un adulte !", report: error.message }),
       )
       .finally(() => running.delete(slug));
+  };
+
+  /** Occupe le projet le temps d'une requête : un second envoi reçoit un refus. */
+  const during = async <T>(slug: string, kind: Task, task: () => Promise<T>): Promise<T> => {
+    running.set(slug, kind);
+    try {
+      return await task();
+    } finally {
+      running.delete(slug);
+    }
   };
 
   const parentSession = (req: IncomingMessage): string | undefined => {
@@ -121,7 +132,7 @@ export function startServer(
         const projects = factory.store.list().map((slug) => {
           const meta = need().store.open(slug).readMeta();
           const last = meta.builds[meta.builds.length - 1];
-          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
+          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase, meta.state.iteration), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
         });
         return json(res, 200, { stations: STATIONS, projects, configured: true });
       }
@@ -138,7 +149,8 @@ export function startServer(
           return res.end(readFileSync(path));
         }
         if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
-        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), ...webInfo(slug, req) });
+        if (gamesListening) need().ensureWeb(slug);
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), task: running.get(slug), ...webInfo(slug, req) });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
@@ -183,20 +195,18 @@ export function startServer(
           await f.designGate(slug, { approved: body.approved === true, reason: str(body.reason), detail: str(body.detail), adultPresent });
           return json(res, 200, { ok: true });
         case "fabriquer":
-          background(slug, async () => {
-            const meta = f.store.open(slug).readMeta();
-            const changesPath = join(f.store.open(slug).root, "retours", `changements-iteration-${meta.state.iteration}.json`);
-            const changes = existsSync(changesPath) ? (JSON.parse(readFileSync(changesPath, "utf8")) as string[]) : [];
-            await f.fabricate(slug, changes);
-          });
-          return json(res, 202, { started: true });
-        case "jouer":
-          background(slug, () => f.play(slug));
+          background(slug, () => f.fabricate(slug));
           return json(res, 202, { started: true });
         case "retours/sondage":
-          return json(res, 200, await f.feedbackSubmit(slug, body.survey));
+          return json(res, 200, await during(slug, "survey", () => f.feedbackSubmit(slug, body.survey)));
         case "retours/choix":
-          return json(res, 200, await f.feedbackChoose(slug, Array.isArray(body.ids) ? body.ids.map(String) : [], adultPresent));
+        {
+          const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+          const applied = await during(slug, "apply", () => f.feedbackChoose(slug, ids, adultPresent));
+          // Sans attente entre les deux : le projet reste occupé jusqu'à la fin de la fabrication.
+          if (applied.ok) background(slug, () => f.fabricate(slug));
+          return json(res, 200, applied);
+        }
         case "terminer":
           f.finish(slug);
           return json(res, 200, { ok: true });
@@ -253,13 +263,6 @@ export function startServer(
         if (parts[3] === "corriger") return { body: await need().specRepair(slug) };
         return { body: need().specRejectedDraft(slug) ?? { markdown: null, issues: [] } };
       }
-      // Pas de verrou `running` : l'enfant peut jouer pendant la construction.
-      if (parts[2] === "web") {
-        if (need().isPreparingWeb(slug)) throw new HttpError(409, "La version web est déjà en préparation.");
-        const result = await need().prepareWeb(slug);
-        if (!result.ok) throw new HttpError(503, `La version web n'a pas pu être construite.\n${result.log.slice(-600)}`);
-        return { body: { ok: true } };
-      }
       if (parts[2] === "supprimer") {
         // La construction en cours écrirait dans le dossier supprimé.
         if (need().isPreparingWeb(slug)) throw new HttpError(409, "La version web se prépare : attends qu'elle soit finie.");
@@ -288,19 +291,14 @@ export function startServer(
   );
   let gamesListening = false;
 
-  /**
-   * Version navigateur d'un jeu : son adresse (en réseau local, joignable des autres
-   * appareils), et si elle est en retard sur le jeu ou en préparation.
-   */
+  /** Version navigateur d'un jeu : son adresse, et si elle est en retard sur le jeu ou en préparation. */
   function webInfo(slug: string, req: IncomingMessage) {
     if (!gamesListening || !factory) return {};
     const webBuilding = factory.isPreparingWeb(slug);
     const version = factory.webVersion(slug);
     if (!version) return { webBuilding };
     const asked = String(req.headers.host).split(":")[0]!;
-    const lan = options.lan ? lanAddresses() : [];
-    const name = lan.includes(asked) ? asked : (lan[0] ?? "127.0.0.1");
-    return { webBuilding, webUrl: `http://${name}:${gamesPort}/${slug}/`, webLocalOnly: lan.length === 0, webOutdated: !version.latest };
+    return { webBuilding, webUrl: `http://${asked}:${gamesPort}/${slug}/`, webOutdated: !version.latest };
   }
 
   return new Promise((resolve) => {
@@ -342,6 +340,8 @@ class HttpError extends Error {
   }
 }
 
+type Task = "survey" | "apply" | "fabrication";
+
 const MAX_FEED = 500;
 
 /** Avancement d'un projet : stations, étapes validées, versions, derniers événements et motif de blocage. */
@@ -358,7 +358,7 @@ function progressOf(factory: Factory, slug: string, running: boolean, parent: bo
     slug,
     name: meta.name,
     phase: meta.state.phase,
-    station: stationOf(meta.state.phase),
+    station: stationOf(meta.state.phase, meta.state.iteration),
     iteration: meta.state.iteration,
     completedSteps: meta.completedSteps,
     builds: meta.builds.map((b) => ({ iteration: b.iteration, platform: b.platform, createdAt: b.createdAt, commit: b.commit.slice(0, 8) })),

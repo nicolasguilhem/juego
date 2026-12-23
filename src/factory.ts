@@ -65,6 +65,8 @@ export class Factory {
   private readonly interviewing = new Set<string>();
   /** Versions web en cours de construction : une file par projet. */
   private readonly webTasks = new Map<string, Promise<unknown>>();
+  /** Versions dont la reconstruction web a déjà été tentée par `ensureWeb`. */
+  private readonly webAttempts = new Set<string>();
   /** Étapes déjà franchies par la rédaction en cours, par projet : une page rechargée les retrouve. */
   private readonly specProgress = new Map<string, string[]>();
   readonly store: ProjectStore;
@@ -333,25 +335,35 @@ export class Factory {
   /** Phase 6 : sondage de l'enfant après avoir joué. */
   async feedbackSubmit(slug: string, survey: unknown) {
     const project = this.store.open(slug);
+    this.openFeedback(project);
+    return this.exclusiveTurn(slug, () => this.workshops(project).feedback.submit(survey));
+  }
+
+  /** Le sondage est ouvert dès que le jeu est prêt, sans attendre qu'une partie ait été lancée et fermée. */
+  private openFeedback(project: Project): void {
+    if (project.readMeta().state.phase === "playtest") this.applyEvent(project, { type: "playtestFinished" });
     this.expectPhase(project, "feedback");
-    return this.workshops(project).feedback.submit(survey);
   }
 
   /** Phase 6 : l'enfant coche les améliorations ; elles sont intégrées aux entrants puis fabriquées. */
   async feedbackChoose(slug: string, ids: string[], adultPresent: boolean) {
     const project = this.store.open(slug);
     this.expectPhase(project, "feedback");
-    project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
-    const applied = await this.workshops(project).feedback.applyChoices(ids);
-    if (!applied.ok) return applied;
-    this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
-    writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
-    return applied;
+    return this.exclusiveTurn(slug, async () => {
+      project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
+      const applied = await this.workshops(project).feedback.applyChoices(ids);
+      if (!applied.ok) return applied;
+      this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
+      writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
+      return applied;
+    });
   }
 
   /** L'enfant déclare son jeu terminé. */
   finish(slug: string): void {
-    this.applyEvent(this.store.open(slug), { type: "gameFinished" });
+    const project = this.store.open(slug);
+    this.openFeedback(project);
+    this.applyEvent(project, { type: "gameFinished" });
   }
 
   readSnapshot(slug: string) {
@@ -482,11 +494,16 @@ export class Factory {
       this.applyEvent(project, { type: "buildFailed", report: build.log });
       return { status: "needsAdult", report: build.log };
     }
+    // L'enfant teste son jeu dans le navigateur : il n'est prêt qu'avec sa version web.
+    this.bus.emitProgress({ type: "building", kidMessage: "Je prépare ton jeu pour que tu puisses le tester" });
+    const web = await this.prepareWeb(meta.slug);
+    if (!web.ok) {
+      this.applyEvent(project, { type: "buildFailed", report: web.log });
+      this.bus.emitProgress({ type: "needsAdult", kidMessage: "Je n'arrive pas à préparer ton jeu pour le test. Appelle un adulte !", report: web.log });
+      return { status: "needsAdult", report: web.log };
+    }
     this.applyEvent(project, { type: "buildSucceeded" });
     this.bus.emitProgress({ type: "buildReady", path: build.executable });
-    // Sans attendre : l'enfant joue pendant que la version web se prépare. Son échec ne remet
-    // pas en cause le jeu construit, il est consigné au journal.
-    void this.prepareWeb(meta.slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
     return { status: "ready", executable: build.executable };
   }
 
@@ -503,6 +520,21 @@ export class Factory {
     };
     void task.then(forget, forget);
     return task;
+  }
+
+  /**
+   * Reconstruit la version web d'un jeu prêt à tester quand elle manque ou date.
+   * Une seule tentative par version et par lancement de juego.
+   */
+  ensureWeb(slug: string): void {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    const last = meta.builds.at(-1);
+    if (!last || !["playtest", "feedback", "done"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
+    const key = `${slug}:${last.iteration}`;
+    if (this.webAttempts.has(key) || this.webVersion(slug)?.latest) return;
+    this.webAttempts.add(key);
+    void this.prepareWeb(slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
   }
 
   /** Vrai tant qu'une version web se construit pour ce projet (ou pour l'un des projets). */

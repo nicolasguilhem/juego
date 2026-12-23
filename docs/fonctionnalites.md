@@ -43,7 +43,7 @@ Voir [l'architecture](architecture.md#flux-de-fabrication-phase-5). Côté enfan
 
 ## Phase 6 — Je teste et j'améliore
 
-« Jouer à mon jeu » lance l'exécutable ; juego attend sa fermeture et garde la trace d'un éventuel plantage. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (rangées dans la boîte à idées). L'enfant coche les propositions qu'il veut ; elles sont intégrées à la spécification et au design versionnés, puis une itération de fabrication commence. « Mon jeu est fini ! » clôt le projet.
+Dès que le jeu est prêt, le sondage est affiché. « Tester mon jeu » ouvre sa version web dans un nouvel onglet ; les tests ne se font que sur cette version. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (rangées dans la boîte à idées). L'enfant coche les propositions qu'il veut ; elles sont intégrées à la spécification et au design versionnés, puis une itération de fabrication démarre seule, et son avancement reste affiché à la station « Je teste et j'améliore ». « Mon jeu est fini ! » clôt le projet.
 
 ## Ligne de commande
 
