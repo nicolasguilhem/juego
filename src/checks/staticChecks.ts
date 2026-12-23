@@ -303,28 +303,49 @@ const HARDCODED_PATTERNS = [
   /\b(?:label|semanticsLabel|semanticLabel|tooltip|hintText|labelText|message|title)\s*:\s*(?=['"])/g,
 ];
 
+/** Appels dont les arguments textuels sont des formats ou des motifs, jamais affichés. */
+const NON_DISPLAY_CALL = /(?:\b(?:DateFormat|NumberFormat|RegExp)|\.(?:split|startsWith|endsWith|contains|indexOf|containsKey))\s*\($/;
+
+/** Vrai pour une chaîne d'interpolation qui sert d'index, de comparaison ou d'argument de format. */
+function isUndisplayed(code: string, start: number, end: number): boolean {
+  const before = code.slice(Math.max(0, start - 80), start).replace(/\br$/, "").trimEnd();
+  if (/[=!]=$/.test(before) || /^\s*[=!]=/.test(code.slice(end, end + 80))) return true;
+  // `map['clé']`, mais pas une liste écrite sur place : `['Oui', 'Non']`.
+  if (/[\w)\]?!]\s*\[$/.test(before)) return true;
+  return NON_DISPLAY_CALL.test(before);
+}
+
 /**
  * Lit la chaîne Dart qui commence à `start`. Les interpolations `${...}` peuvent
  * contenir des guillemets identiques à ceux de la chaîne : ils sont suivis
  * jusqu'à l'accolade fermante. `visible` indique des lettres écrites en dur,
- * dans la chaîne ou dans une chaîne imbriquée.
+ * dans la chaîne ou dans une chaîne imbriquée affichée.
  */
-function readDartString(code: string, start: number): { end: number; visible: boolean } {
+function readDartString(code: string, start: number): { contentStart: number; contentEnd: number; end: number; visible: boolean } {
   const c = code[start]!;
   const quote = code.startsWith(c.repeat(3), start) ? c.repeat(3) : c;
+  // Chaîne brute `r'...'` : ni échappement ni interpolation.
+  const raw = code[start - 1] === "r" && !/[\w$]/.test(code[start - 2] ?? "");
   let text = "";
   let visible = false;
-  let i = start + quote.length;
+  const contentStart = start + quote.length;
+  let i = contentStart;
   while (i < code.length && !code.startsWith(quote, i)) {
     if (quote.length === 1 && code[i] === "\n") break;
-    if (code[i] === "\\") {
-      i += 2;
-    } else if (code.startsWith("${", i)) {
+    if (!raw && code[i] === "\\") {
+      // Un échappement sépare les mots : sans l'espace, `$score\nBravo` se lirait comme un seul identifiant.
+      const unicode = /^\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))/.exec(code.slice(i, i + 10));
+      const point = unicode ? Number.parseInt(unicode[1] ?? unicode[2] ?? unicode[3]!, 16) : undefined;
+      if (point !== undefined && point <= 0x10ffff) text += ` ${String.fromCodePoint(point)}`;
+      else text += code[i + 1] === "$" ? " \\$ " : " ";
+      i += unicode ? unicode[0].length : 2;
+    } else if (!raw && code.startsWith("${", i)) {
+      text += " ";
       let depth = 1;
       for (i += 2; i < code.length && depth > 0; ) {
         if (code[i] === "'" || code[i] === '"') {
           const nested = readDartString(code, i);
-          visible ||= nested.visible;
+          visible ||= nested.visible && !isUndisplayed(code, i, nested.end);
           i = nested.end;
           continue;
         }
@@ -338,7 +359,9 @@ function readDartString(code: string, start: number): { end: number; visible: bo
     }
   }
   const end = code.startsWith(quote, i) ? i + quote.length : i;
-  return { end, visible: visible || /[A-Za-zÀ-ÿ]/.test(text.replace(/\$[A-Za-z_]\w*/g, "")) };
+  // Dans une chaîne brute, `$nom` est affiché tel quel ; ailleurs c'est une variable (sauf `\$`).
+  const literal = raw ? text : text.replace(/(?<!\\)\$[A-Za-z_]\w*/g, "");
+  return { contentStart, contentEnd: i, end, visible: visible || /[A-Za-zÀ-ÿ]/.test(literal) };
 }
 
 /** Aucune chaîne affichée ne doit être écrite en dur : tout passe par app_fr.arb. */
@@ -347,10 +370,9 @@ export function checkHardcodedStrings(rel: string, content: string): Violation[]
   const violations: Violation[] = [];
   for (const re of HARDCODED_PATTERNS) {
     for (const m of code.matchAll(re)) {
-      const start = m.index + m[0].length;
-      const { end, visible } = readDartString(code, start);
+      const { contentStart, contentEnd, visible } = readDartString(code, m.index + m[0].length);
       if (!visible) continue;
-      const excerpt = code.slice(start + 1, end - 1).slice(0, 40);
+      const excerpt = code.slice(contentStart, contentEnd).slice(0, 40);
       violations.push({ code: "hardcodedString", path: rel, detail: `Chaîne en dur : « ${excerpt} ». Utiliser app_fr.arb.` });
     }
   }

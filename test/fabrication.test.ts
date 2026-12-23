@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeTempDir } from "./helpers/tmp.ts";
@@ -38,7 +38,7 @@ const STEP_CORE: PlanStep = {
 };
 const FULL_LCOV = "SF:lib/core/feedback.dart\nDA:1,4\nDA:2,4\nend_of_record";
 
-async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], reviewer?: TestReviewer, wrap?: (inner: FakeSandboxRunner) => CommandRunner) {
+async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: "accept" }], reviewer?: TestReviewer, wrap?: (inner: FakeSandboxRunner) => CommandRunner, onSleep?: () => Promise<void>) {
   const runner = new FakeSandboxRunner(scenario);
   const store = new ProjectStore(makeTempDir("juego-projets-"), runner);
   const project = await store.create({ name: "Mastermind de Léo", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
@@ -56,7 +56,7 @@ async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: 
     verifier: new SandboxVerifier(sbx, project.sourceGit, 1000),
     guardian: new Guardian({ llm: fakeLlm(llmResponses) }),
     testReviewer: reviewer ?? { review: async (_spec, tests) => { reviews.push(...tests.map((t) => t.path)); return { compliant: true, issues: [], outOfScope: [] }; } },
-    sleep: async (ms) => { sleeps.push(ms); },
+    sleep: async (ms) => { sleeps.push(ms); await onSleep?.(); },
     uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
   });
   return { runner, project, fabrication, events, reviews, sleeps };
@@ -422,7 +422,8 @@ test("erreur d'infrastructure persistante : limite atteinte, rapport complet pou
   assert.ok(project.readJournal().some((e) => e.kind === "stepFailed"));
 });
 
-test("droits changés sur le dépôt du jeu : la fabrication continue", async () => {
+// Windows n'a pas de bit d'exécution : chmod n'y produit aucune différence.
+test("droits changés sur le dépôt du jeu : la fabrication continue", { skip: process.platform === "win32" }, async () => {
   const { project, fabrication } = await setup(AGENT_OK);
   await project.sourceGit.git(["config", "core.filemode", "true"]);
   chmodSync(join(project.sourceDir, "pubspec.yaml"), 0o755);
@@ -436,8 +437,51 @@ test("dépôt du jeu modifié : arrêt avant de lancer l'agent", async () => {
   write(project.sourceDir, "lib/l10n/app_fr.arb", "{}\n");
   const outcome = await fabrication.runStep(STEP_TESTS);
   assert.equal(outcome.ok, false);
-  if (!outcome.ok) assert.match(outcome.report, /modifiés en dehors de juego[\s\S]*app_fr\.arb/);
+  if (!outcome.ok) assert.match(outcome.report, /modifié en dehors de juego[\s\S]*git restore[\s\S]*app_fr\.arb/);
   assert.equal(runner.commands.filter((c) => c[0] === "sbx").length, 0);
+});
+
+test("fichier non suivi dans le dépôt du jeu : arrêt avant de lancer l'agent", async () => {
+  const { project, fabrication, runner } = await setup({ agent: () => assert.fail("agent lancé"), verify: () => verifyOutput({}) });
+  write(project.sourceDir, "test/core/feedback_test.dart", "// local\n");
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /à déplacer[\s\S]*test\/core\/feedback_test\.dart/);
+  assert.equal(runner.commands.filter((c) => c[0] === "sbx").length, 0);
+});
+
+test("erreur git pendant le contrôle du dépôt : nouvelles tentatives puis rapport pour l'adulte", async () => {
+  const { project, fabrication, sleeps } = await setup({ agent: () => assert.fail("agent lancé"), verify: () => verifyOutput({}) });
+  write(project.sourceDir, ".git/config.lock", "");
+  const outcome = await fabrication.runPlan([STEP_TESTS]);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /config/);
+  assert.deepEqual(sleeps, [1000, 2000]);
+  assert.ok(project.readJournal().some((e) => e.kind === "stepFailed"));
+});
+
+test("verrou git momentané pendant la fusion : la fusion seule est rejouée", async () => {
+  let runs = 0;
+  let lock = "";
+  const { project, fabrication, sleeps } = await setup(
+    {
+      agent: (context) => {
+        runs++;
+        lock = join(project.sourceDir, ".git", "index.lock");
+        writeFileSync(lock, "");
+        return AGENT_OK.agent(context);
+      },
+      verify: AGENT_OK.verify,
+    },
+    undefined,
+    undefined,
+    undefined,
+    async () => rmSync(lock),
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+  assert.equal(runs, 1);
+  assert.deepEqual(sleeps, [1000]);
 });
 
 test("fusion refusée : arrêt immédiat, sans relancer l'agent, cause en tête du rapport", async () => {

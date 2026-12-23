@@ -61,6 +61,11 @@ export class Git {
     return (await this.git(["status", "--porcelain", "--untracked-files=no"])).trimEnd();
   }
 
+  /** Fichiers non suivis et non ignorés sous les dossiers donnés. */
+  async untrackedFiles(dirs: string[]): Promise<string> {
+    return (await this.git(["ls-files", "--others", "--exclude-standard", "--", ...dirs])).trimEnd();
+  }
+
   async commitAll(message: string): Promise<string | undefined> {
     await this.git(["add", "-A"]);
     const status = await this.git(["status", "--porcelain"]);
