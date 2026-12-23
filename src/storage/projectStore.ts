@@ -48,6 +48,8 @@ export const projectMetaSchema = z.object({
   lockedFiles: z.record(z.string(), z.string()),
   /** Dossiers verrouillés : chemin relatif → empreinte de l'arborescence. */
   lockedDirs: z.record(z.string(), z.string()),
+  /** Tests verrouillés jugés contraires à la spécification : un adulte peut les corriger. */
+  contestedTests: z.array(z.string()).default([]),
   /** Dernière étape du plan validée pour l'itération courante. */
   completedSteps: z.array(z.string()),
   builds: z.array(buildSchema),
@@ -258,6 +260,7 @@ export class ProjectStore {
       },
       lockedFiles: {},
       lockedDirs: {},
+      contestedTests: [],
       completedSteps: [],
       builds: [],
     };

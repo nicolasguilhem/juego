@@ -24,6 +24,8 @@ export interface PlanStep {
   lockTestsUnder?: string;
   /** Les tests verrouillés sous `lockTestsUnder` sont modifiables pendant cette étape, puis reverrouillés après relecture. */
   updatesLockedTests?: boolean;
+  /** L'agent peut légitimement ne rien modifier ; les contrôles s'appliquent quand même à l'existant. */
+  allowNoChange?: boolean;
   /** Les tests produits doivent être relus par le Contrôleur de conformité contre la spec. */
   reviewTestsAgainstSpec?: boolean;
   /** Une règle ambiguë relevée par la relecture est demandée à l'enfant (avant tout verrouillage). */
@@ -143,6 +145,7 @@ ${
       criteria: { analyze: true, tests: "compile" },
       lockTestsUnder: "test/core/",
       updatesLockedTests: rulesChanged,
+      allowNoChange: true,
       reviewTestsAgainstSpec: true,
     },
     {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { NodeCommandRunner } from "../src/process/runner.ts";
 import { ProjectStore } from "../src/storage/projectStore.ts";
+import type { DesignWorkshop } from "../src/workshops/designWorkshop.ts";
 import { FeedbackWorkshop } from "../src/workshops/feedbackWorkshop.ts";
 import { fakeLlm } from "./helpers/fakeLlm.ts";
 import { makeTempDir } from "./helpers/tmp.ts";
@@ -37,4 +38,54 @@ test("retours : un exemple faux dans la spécification révisée est renvoyé au
   assert.equal(calls.length, 4);
   assert.match(JSON.stringify(calls[2]!.messages), /recalcul donne « case 4 »/);
   assert.match(readFileSync(project.specificationPath, "utf8"), /Version corrigée/);
+});
+
+async function withProposals(proposals: unknown[]) {
+  const store = new ProjectStore(makeTempDir("retours-"), new NodeCommandRunner());
+  const project = await store.create({ name: "Jeu", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
+  mkdirSync(project.feedbackDir, { recursive: true });
+  writeFileSync(join(project.feedbackDir, `propositions-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(proposals));
+  return project;
+}
+
+const RULE = { id: "p1", kind: "rule", kidText: "k", change: "Nouvelle règle." };
+const validSpec = () => readFileSync(SPEC, "utf8").replace(/(## [^\n]*Décisions ouvertes[^\n]*\n)[\s\S]*?(?=\n## |$)/, "$1\n- Aucune\n");
+
+test("retours : un désaccord persistant donne à l'enfant un message simple, sans toucher à la spécification", async () => {
+  const project = await withProposals([RULE]);
+  const before = readFileSync(project.specificationPath, "utf8");
+  const wrong = { examples: [{ id: "4", expectedInSpec: "case 3", recomputed: "case 4", matches: false }] };
+  const answer = { markdown: validSpec() };
+  const llm = fakeLlm([answer, wrong, answer, wrong, answer, wrong]);
+  const unused = undefined as never;
+  const result = await new FeedbackWorkshop({ project, llm, guardian: unused, design: unused }).applyChoices(["p1"]);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.doesNotMatch(result.kidMessage, /case 4|recalcul|spécification/);
+  assert.match(result.issues[0]!, /recalcul/);
+  assert.equal(readFileSync(project.specificationPath, "utf8"), before);
+  assert.ok(project.readJournal().some((e) => e.kind === "feedbackRejected"));
+});
+
+test("retours : si la maquette échoue, ni la règle ni le style ne restent modifiés", async () => {
+  const project = await withProposals([RULE, { id: "p2", kind: "visual", kidText: "k", change: "Rouge.", styleUpdate: { slot: "color", value: "coral" } }]);
+  const before = readFileSync(project.specificationPath, "utf8");
+  const sheet = { slots: { color: { value: "ocean", status: "confirmed" } } };
+  const written: unknown[] = [];
+  const drafted: Array<string | undefined> = [];
+  const design = {
+    files: { readSheet: () => structuredClone(sheet), writeSheet: (s: unknown) => written.push(s) },
+    draft: async (specification?: string) => {
+      drafted.push(specification);
+      return { ok: false, issues: ["Gardien : refus"] };
+    },
+  } as unknown as DesignWorkshop;
+  const llm = fakeLlm([{ markdown: validSpec() }, { examples: [] }]);
+  const result = await new FeedbackWorkshop({ project, llm, guardian: undefined as never, design }).applyChoices(["p1", "p2"]);
+
+  assert.equal(result.ok, false);
+  assert.equal(readFileSync(project.specificationPath, "utf8"), before);
+  assert.deepEqual(written.at(-1), sheet);
+  assert.match(drafted[0]!, /Décisions ouvertes/, "la maquette est rédigée avec la nouvelle spécification");
 });
