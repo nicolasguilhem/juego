@@ -44,4 +44,4 @@ Juego ne demande jamais de nom réel, d'âge, d'école ni d'adresse. Un message 
 
 ## Interface locale
 
-Le serveur n'écoute que sur `127.0.0.1`, refuse tout en-tête `Host` inattendu (protection contre le DNS rebinding) et exige un jeton propre à chaque lancement pour toute action. Les maquettes sont servies avec une politique de sécurité de contenu qui interdit toute ressource externe, dans un cadre isolé.
+Le serveur n'écoute que sur `127.0.0.1`, refuse tout en-tête `Host` inattendu (protection contre le DNS rebinding) et exige un jeton propre à chaque lancement pour toute action. L'option `--reseau` (`npm start -- --reseau`) ouvre l'interface aux appareils du réseau local, en IPv4 et en HTTP non chiffré : toute personne du réseau peut alors utiliser l'espace enfant, et le code parent circule en clair. Les maquettes sont servies avec une politique de sécurité de contenu qui interdit toute ressource externe, dans un cadre isolé.

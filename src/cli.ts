@@ -7,7 +7,7 @@ import { DEFAULT_ARCHITECTURE_PATH, Factory } from "./factory.ts";
 import { NodeCommandRunner } from "./process/runner.ts";
 import type { ProgressEvent } from "./progress/events.ts";
 import { openBrowser } from "./server/openBrowser.ts";
-import { startServer } from "./server/server.ts";
+import { lanAddresses, startServer } from "./server/server.ts";
 import { ParentAuth } from "./server/parentAuth.ts";
 
 const HELP = `Juego — commandes
@@ -24,7 +24,7 @@ const HELP = `Juego — commandes
   juego retours <projet> --choisir p1,p2 [--adulte]
                                            Valide les améliorations choisies (puis : juego fabriquer)
   juego reprendre <projet>                 Reprise après intervention d'un adulte
-  juego interface [--port 4317] [--sans-navigateur]
+  juego interface [--port 4317] [--reseau] [--sans-navigateur]
                                            Lance l'application dans le navigateur (enfant et espace parent)
 
 Configuration : ~/.juego/config.json (ou variable JUEGO_CONFIG).`;
@@ -93,6 +93,7 @@ async function main(argv: string[]): Promise<number> {
       choisir: { type: "string" },
       adulte: { type: "boolean", default: false },
       port: { type: "string", default: "4317" },
+      reseau: { type: "boolean", default: false },
       "sans-navigateur": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -118,9 +119,10 @@ async function main(argv: string[]): Promise<number> {
     }
     const port = Number(values.port);
     const auth = new ParentAuth();
-    await startServer(factory, port, { auth });
+    await startServer(factory, port, { auth, lan: values.reseau });
     const address = `http://127.0.0.1:${port}`;
     console.log(`Juego est ouvert sur ${address}${factory ? "" : " (première configuration à faire dans l'application)"}`);
+    if (values.reseau) for (const ip of lanAddresses()) console.log(`Sur le réseau local : http://${ip}:${port}`);
     if (configError) console.log(`La configuration est illisible : ${configError}\nCorrige-la dans l'onglet Configuration.`);
     if (!auth.isSet()) console.log(`Code d'installation pour choisir le code parent : ${auth.setupToken}`);
     if (!values["sans-navigateur"] && !(await openBrowser(runner, address))) console.log("Ouvre cette adresse dans ton navigateur.");

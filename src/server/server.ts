@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
+import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FactoryConfig, ROLE_TIERS, defaultConfigPath, readRawConfig, saveConfig } from "../config.ts";
@@ -15,12 +16,15 @@ const PAGE_PATH = join(dirname(fileURLToPath(import.meta.url)), "page.html");
 const MAX_BODY = 64 * 1024;
 
 /**
- * Interface locale de juego. N'écoute que sur 127.0.0.1, refuse les en-têtes
+ * Interface locale de juego. N'écoute que sur 127.0.0.1 (sauf option `lan`,
+ * qui l'ouvre au réseau local en IPv4), refuse les en-têtes
  * Host inattendus (protection contre le DNS rebinding) et exige un jeton
  * propre à chaque lancement pour toute action (protection contre les requêtes
  * forgées depuis une autre page du navigateur).
  */
 export interface ServerOptions {
+  /** Ouvre l'interface aux autres appareils du réseau local. */
+  lan?: boolean;
   /** Code parent ; par défaut `~/.juego/parent.json`. */
   auth?: ParentAuth;
   /** Fichier de configuration modifiable depuis l'espace parent. */
@@ -86,7 +90,7 @@ export function startServer(
 
   const server = createServer(async (req, res) => {
     try {
-      if (!isLocalHost(req.headers.host, port)) return send(res, 403, "Accès refusé");
+      if (!isLocalHost(req.headers.host, port, options.lan ? lanAddresses() : [])) return send(res, 403, "Accès refusé");
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
       const parts = url.pathname.split("/").filter(Boolean);
 
@@ -264,7 +268,7 @@ export function startServer(
   }
 
   return new Promise((resolve) =>
-    server.listen(port, "127.0.0.1", () =>
+    server.listen(port, options.lan ? "0.0.0.0" : "127.0.0.1", () =>
       resolve({
         close: () =>
           new Promise<void>((done) => {
@@ -354,8 +358,16 @@ function readJson(req: IncomingMessage): Promise<Record<string, any>> {
   });
 }
 
-export function isLocalHost(host: string | undefined, port: number): boolean {
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+export function isLocalHost(host: string | undefined, port: number, lan: string[] = []): boolean {
+  return ["127.0.0.1", "localhost", ...lan].some((name) => host === `${name}:${port}`);
+}
+
+/** Adresses IPv4 privées de la machine (10/8, 172.16/12, 192.168/16). */
+export function lanAddresses(): string[] {
+  return Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .filter((a) => a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address))
+    .map((a) => a.address);
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {

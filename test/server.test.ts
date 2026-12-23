@@ -7,6 +7,12 @@ import { NodeCommandRunner } from "../src/process/runner.ts";
 import { isLocalHost, startServer } from "../src/server/server.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
 
+test("en-tête Host : les adresses du réseau local ne sont acceptées que si on les fournit", () => {
+  assert.equal(isLocalHost("192.168.1.27:4317", 4317), false);
+  assert.equal(isLocalHost("192.168.1.27:4317", 4317, ["192.168.1.27"]), true);
+  assert.equal(isLocalHost("evil.example:4317", 4317, ["192.168.1.27"]), false);
+});
+
 test("en-tête Host : seuls 127.0.0.1 et localhost sur le bon port sont acceptés", () => {
   assert.equal(isLocalHost("127.0.0.1:4317", 4317), true);
   assert.equal(isLocalHost("localhost:4317", 4317), true);
