@@ -32,6 +32,8 @@ export class FakeSandboxRunner implements CommandRunner {
   readonly commands: string[][] = [];
   readonly removed: string[] = [];
   private agentCalls = 0;
+  /** Destinations ouvertes par la politique, comme le fait le kit de l'agent. */
+  kitHosts = ["openrouter.ai:443", "github.com:443", "*.opencode.ai:443"];
 
   constructor(private readonly scenario: Scenario) {}
 
@@ -65,6 +67,11 @@ export class FakeSandboxRunner implements CommandRunner {
       return ok();
     }
     if (sub === "policy" && args[1] === "log") return ok(JSON.stringify({ allowed: [], blocked: [] }));
+    if (sub === "policy" && (args[1] === "allow" || args[1] === "deny")) return ok();
+    if (sub === "policy" && args[1] === "ls") {
+      const rule = (resources: string[]) => ({ resource_type: "network", decision: "allow", resources });
+      return ok(JSON.stringify({ rules: [rule(this.kitHosts)] }));
+    }
     if (sub === "exec") {
       const name = args[2]!;
       const box = this.sandboxes.get(name);
@@ -74,7 +81,7 @@ export class FakeSandboxRunner implements CommandRunner {
         box.home.set(inner[4]!, String(options.stdin ?? ""));
         return ok();
       }
-      if (inner[0] === "opencode") {
+      if (inner.includes("opencode")) {
         const prompt = inner.at(-1)!;
         const model = inner[inner.indexOf("-m") + 1]!;
         const lines = this.scenario.agent({ dir: box.dir, prompt, model, call: ++this.agentCalls }) ?? [];
