@@ -8,6 +8,7 @@ import { sha256 } from "../storage/projectStore.ts";
 import { addIdeaForLater, archiveInput } from "./common.ts";
 import { DESIGN_SLOTS, type DesignWorkshop } from "./designWorkshop.ts";
 import { lintSpecification } from "./specLinter.ts";
+import { exampleIssue, wrongExamples } from "./specWorkshop.ts";
 
 export const surveySchema = z.object({
   /** De 1 (pas aimé) à 5 (adoré), choisi avec des smileys. */
@@ -141,14 +142,19 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
         { role: "user" as const, content: `<specification>\n${spec}\n</specification>\n<changements>\n${ruleChanges.map((c) => `- ${c.change}`).join("\n")}\n</changements>` },
       ];
       let updated = await llm.chatJson("specWriter", base, schema);
-      let issues = lintSpecification(updated.markdown).map((i) => i.detail);
+      // Mêmes contrôles qu'à la première rédaction : la forme, puis le recalcul des exemples.
+      const check = async (markdown: string) => {
+        const lint = lintSpecification(markdown).map((i) => i.detail);
+        return lint.length > 0 ? lint : (await wrongExamples(llm, markdown)).map(exampleIssue);
+      };
+      let issues = await check(updated.markdown);
       for (let retry = 0; retry < 2 && issues.length > 0; retry++) {
         updated = await llm.chatJson("specWriter", [
           ...base,
           { role: "assistant" as const, content: JSON.stringify({ markdown: updated.markdown }) },
           { role: "user" as const, content: `Le contrôle automatique refuse cette version. Corrige tout et renvoie la spécification complète :\n${issues.map((i) => `- ${i}`).join("\n")}` },
         ], schema);
-        issues = lintSpecification(updated.markdown).map((i) => i.detail);
+        issues = await check(updated.markdown);
       }
       if (issues.length > 0) return { ok: false, issues };
       archiveInput(project, project.specificationPath, "specification");

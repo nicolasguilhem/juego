@@ -231,6 +231,18 @@ export interface SpecWorkshopDeps {
   onStep?: (step: SpecStep, attempt: number) => void;
 }
 
+/** Recalcul indépendant de chaque exemple par un autre rôle ; renvoie ceux dont le résultat écrit est faux. */
+export async function wrongExamples(llm: LlmClient, markdown: string) {
+  const oracle = await llm.chatJson("testCaseOracle", [
+    { role: "system", content: "Tu recalcules, à partir des seules règles de la spécification, le résultat de chaque exemple du tableau de cas de test, sans te fier à la colonne de résultat. Réponds en JSON : {\"examples\": [{\"id\": \"…\", \"expectedInSpec\": \"…\", \"recomputed\": \"…\", \"matches\": true|false}]}" },
+    { role: "user", content: markdown },
+  ], oracleSchema);
+  return oracle.examples.filter((e) => !e.matches);
+}
+
+export const exampleIssue = (e: { id: string; expectedInSpec: string; recomputed: string }) =>
+  `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`;
+
 export class SpecWorkshop {
   readonly files: WorkshopFiles;
 
@@ -553,18 +565,14 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
 
   /** Recalcul indépendant de chaque exemple par un autre rôle (et un autre modèle). */
   private async oracleIssues(markdown: string): Promise<{ issues: string[]; questions: Clarification[] }> {
-    const oracle = await this.deps.llm.chatJson("testCaseOracle", [
-      { role: "system", content: "Tu recalcules, à partir des seules règles de la spécification, le résultat de chaque exemple du tableau de cas de test, sans te fier à la colonne de résultat. Réponds en JSON : {\"examples\": [{\"id\": \"…\", \"expectedInSpec\": \"…\", \"recomputed\": \"…\", \"matches\": true|false}]}" },
-      { role: "user", content: markdown },
-    ], oracleSchema);
-    const wrong = oracle.examples.filter((e) => !e.matches);
+    const wrong = await wrongExamples(this.deps.llm, markdown);
     return {
-      issues: wrong.map((e) => `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`),
+      issues: wrong.map(exampleIssue),
       questions: wrong.map((e) => {
         // Le numéro change d'une version à l'autre : la question porte le contenu de l'exemple.
         const content = exampleSituation(markdown, e.id);
         return {
-          source: `[exemple ${e.id}] la spécification indique « ${e.expectedInSpec} » mais le recalcul donne « ${e.recomputed} ».`,
+          source: exampleIssue(e),
           issue: `[exemple ${e.id}] « ${e.expectedInSpec} » ou « ${e.recomputed} » ?`,
           question: clarificationQuestion({
             situation: `Dans un de tes exemples (le n° ${e.id}${content === undefined ? "" : `, « ${content} »`}), ta fiche dit que le résultat est « ${e.expectedInSpec} ».`,

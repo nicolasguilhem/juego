@@ -43,7 +43,7 @@ export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; r
 
 type AttemptResult =
   | { ok: true; commit: string }
-  | { ok: false; feedback: string; fromReview?: true; progressed?: boolean; clarification?: true };
+  | { ok: false; feedback: string; fromReview?: true; progressed?: boolean; clarification?: true; fatal?: true };
 
 const QUARANTINE = "quarantaine";
 
@@ -176,6 +176,11 @@ export class Fabrication {
         return { ok: true, commit: result.commit, attempts: attempt };
       }
       if (result.clarification) return { ok: false, attempts: attempt, report: "", clarification: true };
+      // Aucun nouvel essai ne peut aboutir : l'agent n'a pas le droit de modifier ce qui bloque.
+      if (result.fatal) {
+        this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
+        return { ok: false, attempts: attempt, report: finalReport(result.feedback, reports, unresolvedBlock()) };
+      }
       if (!result.progressed) failures++;
       discarded = !result.fromReview;
       // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
@@ -215,6 +220,9 @@ export class Fabrication {
     const git = this.project.sourceGit;
     await this.assertCleanRepo();
     const meta = this.project.readMeta();
+    const lockedFiles = Object.fromEntries(
+      Object.entries(meta.lockedFiles).filter(([path]) => !(step.updatesLockedTests && step.lockTestsUnder && path.startsWith(step.lockTestsUnder))),
+    );
     const base = await git.head("main");
     const id = this.uniqueId();
     const agentBox = sandboxName(meta.slug, step.id, attempt, id, "a");
@@ -229,7 +237,7 @@ export class Fabrication {
         agentsMd: buildAgentsMd({
           gameName: meta.name,
           dartPackage: meta.dartPackage,
-          lockedPaths: [...Object.keys(meta.lockedFiles), ...Object.keys(meta.lockedDirs).map((d) => `${d}/`)],
+          lockedPaths: [...Object.keys(lockedFiles), ...Object.keys(meta.lockedDirs).map((d) => `${d}/`)],
         }),
         inputs: this.collectInputs(),
       });
@@ -283,7 +291,7 @@ export class Fabrication {
       const report = runStaticChecks({
         dir: worktree,
         dartPackage: meta.dartPackage,
-        lockedFiles: meta.lockedFiles,
+        lockedFiles,
         lockedDirs: meta.lockedDirs,
         changedFiles: changed,
       });
@@ -333,24 +341,34 @@ export class Fabrication {
       // 6. Relecture des tests contre la spécification, avant verrouillage.
       if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
         const prefix = step.lockTestsUnder;
-        const hasNewTests = changed.some((c) => c.path.startsWith(prefix) && c.status !== "D");
-        if (hasNewTests) {
+        // Tests déverrouillés : toujours relire, une suppression seule ne doit pas passer sans contrôle.
+        const mustReview = step.updatesLockedTests || changed.some((c) => c.path.startsWith(prefix) && c.status !== "D");
+        if (mustReview) {
           // Tous les tests verrouillables (anciens et nouveaux) : sinon les exemples déjà couverts paraîtraient absents.
           const allTests = listFiles(join(worktree!, prefix)).map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
           const coreApi = listFiles(join(worktree!, "lib", "core"))
             .filter((f) => f.endsWith(".dart"))
             .map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
           const ledger = PointLedger.load(this.project, step.id);
+          const lockedTests = Object.keys(lockedFiles).filter((path) => path.startsWith(prefix));
           const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, {
             coreApi,
             previousIssues: ledger.tagged("open"),
             fixedIssues: ledger.tagged("fixed"),
             decisions: this.deps.decisions?.(),
+            lockedTests,
           });
           // Un verdict sans motif n'apprend rien sur les points connus : le registre reste tel quel.
           const corrected = review.unexplained ? 0 : ledger.apply(review.issues, review.ambiguities, review.fixed);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
           if (!review.compliant) {
+            const blocking = (review.lockedContradictions ?? []).filter((path) => lockedTests.includes(path));
+            if (blocking.length > 0)
+              return {
+                ok: false,
+                fatal: true,
+                feedback: `Un test verrouillé contredit la spécification et l'atelier n'a pas le droit de le modifier : ${blocking.join(", ")}. Réessayer ne changerait rien. Un adulte doit corriger la spécification ou ce test.\n${reviewPoints(review.issues)}`,
+              };
             // Question déjà tranchée : la réponse connue devient la correction, sans reposer la question.
             const decisions = this.deps.decisions?.() ?? [];
             ledger.recordAnswers(
@@ -452,7 +470,11 @@ export class Fabrication {
       const rel = toPosix(relative(worktree, file));
       locks[rel] = sha256(readFileSync(file));
     }
-    this.project.updateMeta((m) => ({ ...m, lockedFiles: { ...m.lockedFiles, ...locks } }));
+    // Les anciennes empreintes du dossier sont remplacées : un test périmé supprimé ne doit pas rester exigé.
+    this.project.updateMeta((m) => ({
+      ...m,
+      lockedFiles: { ...Object.fromEntries(Object.entries(m.lockedFiles).filter(([path]) => !path.startsWith(prefix))), ...locks },
+    }));
     this.project.journal({ kind: "locked", step: step.id, files: Object.keys(locks) });
   }
 
