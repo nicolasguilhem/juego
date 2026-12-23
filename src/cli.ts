@@ -163,7 +163,13 @@ async function main(argv: string[]): Promise<number> {
       if (!target) throw new Error("Indique le projet à fabriquer.");
       factory.bus.onProgress(printProgress(values.details));
       const result = await factory.fabricate(target);
-      if (result.status === "ready") return 0;
+      if (result.status === "ready") {
+        console.log("\nJe prépare aussi la version pour le navigateur (le jeu est déjà jouable)…");
+        // La commande se termine avec le processus : la version web doit être finie avant.
+        await factory.webSettled(target);
+        console.log(factory.webVersion(target)?.latest ? "Version navigateur prête." : "La version navigateur n'a pas pu être construite (détail dans le journal du projet).");
+        return 0;
+      }
       if (result.status === "clarification") console.log("Réponds dans l'application (juego interface), puis relance « juego fabriquer ».");
       if (result.status === "paused") console.log(`\nPause : ${result.reason}`);
       // La ligne de commande est tenue par un adulte : avec --details, le rapport est déjà affiché.
