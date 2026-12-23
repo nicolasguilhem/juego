@@ -35,6 +35,10 @@ export class FakeSandboxRunner implements CommandRunner {
   /** Destinations ouvertes par la politique, comme le fait le kit de l'agent. */
   kitHosts = ["openrouter.ai:443", "github.com:443", "*.opencode.ai:443"];
 
+  private addedHosts: string[] = [];
+  /** Remplace la sortie de `policy ls`, pour simuler un format inattendu. */
+  policyOutput?: string;
+
   constructor(private readonly scenario: Scenario) {}
 
   async run(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
@@ -67,10 +71,14 @@ export class FakeSandboxRunner implements CommandRunner {
       return ok();
     }
     if (sub === "policy" && args[1] === "log") return ok(JSON.stringify({ allowed: [], blocked: [] }));
-    if (sub === "policy" && (args[1] === "allow" || args[1] === "deny")) return ok();
+    if (sub === "policy" && args[1] === "allow") {
+      this.addedHosts.push(...args.at(-1)!.split(","));
+      return ok();
+    }
+    if (sub === "policy" && args[1] === "deny") return ok();
     if (sub === "policy" && args[1] === "ls") {
       const rule = (resources: string[]) => ({ resource_type: "network", decision: "allow", resources });
-      return ok(JSON.stringify({ rules: [rule(this.kitHosts)] }));
+      return ok(this.policyOutput ?? JSON.stringify({ rules: [rule(this.kitHosts), rule(this.addedHosts)] }));
     }
     if (sub === "exec") {
       const name = args[2]!;

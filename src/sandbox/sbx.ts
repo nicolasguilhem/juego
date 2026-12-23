@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CommandError, type CommandRunner, type RunOptions, type RunResult, runChecked } from "../process/runner.ts";
+import { resourcesToDeny } from "./networkPolicy.ts";
 
 export interface SbxOptions {
   command: string;
@@ -11,23 +12,6 @@ export interface SbxOptions {
   verifyWorkload: string;
   /** Journal du démon sbx, lu pour expliquer un échec de création (par défaut : emplacement Linux standard). */
   daemonLogPath?: string;
-}
-
-interface PolicyRule {
-  resource_type?: string;
-  decision?: string;
-  resources?: string[];
-}
-
-/** « *.exemple.com:443 » couvre « api.exemple.com:443 » ; un motif sans port couvre tous les ports. */
-function covers(pattern: string, hostAndPort: string): boolean {
-  const [host = "", port] = pattern.split(":");
-  const [targetHost = "", targetPort] = hostAndPort.split(":");
-  if (port && port !== targetPort) return false;
-  if (!host.includes("*")) return host === targetHost;
-  const escaped = host.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-  const regex = escaped.replace(/\*\*/g, "\u0000").replace(/\*/g, "[^.]+").replace(/\u0000/g, ".*");
-  return new RegExp(`^${regex}$`).test(targetHost);
 }
 
 export interface PolicyLog {
@@ -114,26 +98,13 @@ export class Sbx {
    * Le kit de l'agent ouvre de lui-même de nombreux sites (GitHub, OpenRouter…),
    * même sous une politique globale « deny-all ». On autorise les destinations
    * utiles à cette sandbox, puis on refuse toutes les autres autorisations : un
-   * refus l'emporte toujours. Un motif qui couvre une destination utile (dont
-   * « ** ») n'est pas refusé, sinon l'agent perdrait son fournisseur.
+   * refus l'emporte toujours. La fabrication s'arrête si ce n'est pas possible.
    */
   private async restrictNetwork(name: string, allowedHosts: string[]): Promise<void> {
     await this.checked(["policy", "allow", "network", "--sandbox", name, allowedHosts.join(",")]);
     const result = await this.checked(["policy", "ls", name, "--json"]);
-    let rules: PolicyRule[] | undefined;
-    try {
-      rules = (JSON.parse(result.stdout) as { rules?: PolicyRule[] }).rules;
-    } catch {
-      rules = undefined;
-    }
-    if (!rules) throw new Error("Politique réseau de la sandbox illisible : la fabrication ne continue pas sans pouvoir la restreindre.");
-    const denied = new Set(
-      rules
-        .filter((r) => r.resource_type === "network" && r.decision === "allow")
-        .flatMap((r) => r.resources ?? [])
-        .filter((resource) => !allowedHosts.some((host) => covers(resource, host))),
-    );
-    if (denied.size > 0) await this.checked(["policy", "deny", "network", "--sandbox", name, [...denied].join(",")]);
+    const denied = resourcesToDeny(result.stdout, allowedHosts);
+    if (denied.length > 0) await this.checked(["policy", "deny", "network", "--sandbox", name, denied.join(",")]);
   }
 
   /**

@@ -43,19 +43,56 @@ test("la sandbox de vérification refuse tout le réseau, pas celle de l'agent",
   assert.equal(verify![verify!.indexOf("--deny-network") + 1], "**");
 });
 
-test("la sandbox de l'agent ne garde que les destinations de la configuration", async () => {
+async function restrict(allowedHosts: string[], kitHosts: string[], policyOutput?: string) {
   const { Sbx } = await import("../src/sandbox/sbx.ts");
   const { FakeSandboxRunner } = await import("./helpers/fakeSandbox.ts");
   const runner = new FakeSandboxRunner({} as never);
-  runner.kitHosts = ["openrouter.ai:443", "api.openai.com:443", "*.opencode.ai:443", "*.exemple.com:443", "**"];
+  runner.kitHosts = kitHosts;
+  runner.policyOutput = policyOutput;
   const sbx = new Sbx(runner, { command: "sbx", flutterKit: "./kit", agentWorkload: "opencode", verifyWorkload: "shell" });
   const dir = makeTempDir("juego-sbx-");
   (await import("node:child_process")).execFileSync("git", ["init", "-q", dir]);
-  // Un fournisseur présent dans la liste du kit, un autre couvert par un motif.
-  await sbx.createAgentSandbox("agent-1", dir, ["api.openai.com:443", "llm.exemple.com:443"]);
-  const rules = runner.commands.filter((c) => c[1] === "policy" && c[2] !== "ls").map((c) => [c[2], c.at(-1)]);
+  await sbx.createAgentSandbox("agent-1", dir, allowedHosts);
+  return runner.commands.filter((c) => c[1] === "policy" && c[2] !== "ls").map((c) => [c[2], c.at(-1)]);
+}
+
+test("la sandbox de l'agent ne garde que les destinations de la configuration", async () => {
+  const rules = await restrict(["api.openai.com:443"], ["openrouter.ai:443", "api.openai.com:443", "api.openai.com:80", "*.opencode.ai:443"]);
   assert.deepEqual(rules, [
-    ["allow", "api.openai.com:443,llm.exemple.com:443"],
-    ["deny", "openrouter.ai:443,*.opencode.ai:443"],
+    ["allow", "api.openai.com:443"],
+    ["deny", "openrouter.ai:443,api.openai.com:80,*.opencode.ai:443"],
   ]);
+});
+
+test("ce que la configuration ouvre par motif ou sans port n'est pas refusé", async () => {
+  const rules = await restrict(["*.github.com:443", "pub.dev"], ["api.github.com:443", "pub.dev:443", "github.com:443"]);
+  assert.deepEqual(rules.at(-1), ["deny", "github.com:443"]);
+});
+
+test("une autorisation plus large que la configuration arrête la fabrication", async () => {
+  for (const [host, broader] of [
+    ["mien.openai.azure.com:443", "*.openai.azure.com:443"],
+    ["registry.npmjs.org:443", "registry.npmjs.org"],
+    ["api.exemple.com:443", "**"],
+    ["*.exemple.com:443", "**.exemple.com:443"],
+    ["pub.dev", "*.dev:443"],
+  ] as const) {
+    await assert.rejects(restrict([host], [broader]), /plus large que la configuration/, broader);
+  }
+  // Ajoutée à la configuration, elle est acceptée.
+  await restrict(["mien.openai.azure.com:443", "*.openai.azure.com:443"], ["*.openai.azure.com:443"]);
+});
+
+test("une politique réseau au format inattendu arrête la fabrication", async () => {
+  const rule = { resource_type: "network", decision: "allow", resources: ["api.exemple.com:443"] };
+  for (const output of [
+    "pas du JSON",
+    JSON.stringify({}),
+    JSON.stringify({ rules: [] }),
+    JSON.stringify({ rules: [{ type: "network", action: "allow", resources: rule.resources }] }),
+    JSON.stringify({ rules: [{ ...rule, decision: "ALLOW" }] }),
+    JSON.stringify({ rules: [{ ...rule, resource_type: "net" }] }),
+  ]) {
+    await assert.rejects(restrict(["api.exemple.com:443"], [], output), /politique réseau/i, output);
+  }
 });
