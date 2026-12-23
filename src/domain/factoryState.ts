@@ -12,6 +12,7 @@ export const PHASES = [
   "designInterview",
   "designGate",
   "implementing",
+  "buildClarification",
   "needsAdult",
   "playtest",
   "feedback",
@@ -30,6 +31,8 @@ export type FactoryEvent =
   | { type: "buildSucceeded" }
   | { type: "buildFailed"; report: string }
   | { type: "adultResolved" }
+  | { type: "clarificationNeeded" }
+  | { type: "clarificationsAnswered" }
   | { type: "playtestFinished" }
   | { type: "changesChosen"; changes: string[] }
   | { type: "gameFinished" };
@@ -93,6 +96,10 @@ function nextState(s: FactoryState, e: FactoryEvent): FactoryState | undefined {
       if (e.type === "buildSucceeded") return { ...s, phase: "playtest", lastReason: undefined };
       if (e.type === "buildFailed")
         return { ...s, phase: "needsAdult", lastReason: e.report, resumeAfterAdult: "implementing" };
+      if (e.type === "clarificationNeeded") return { ...s, phase: "buildClarification", lastReason: undefined };
+      return undefined;
+    case "buildClarification":
+      if (e.type === "clarificationsAnswered") return { ...s, phase: "implementing" };
       return undefined;
     case "needsAdult":
       if (e.type === "adultResolved")
@@ -117,7 +124,7 @@ export const STATIONS: ReadonlyArray<{ id: string; label: string; phases: Phase[
   { id: "valide-idee", label: "Je valide", phases: ["specGate"] },
   { id: "style", label: "Mon style", phases: ["designInterview"] },
   { id: "valide-style", label: "Je valide", phases: ["designGate"] },
-  { id: "fabrication", label: "Fabrication", phases: ["implementing", "needsAdult"] },
+  { id: "fabrication", label: "Fabrication", phases: ["implementing", "buildClarification", "needsAdult"] },
   { id: "test", label: "Je teste et j'améliore", phases: ["playtest", "feedback", "done"] },
 ];
 

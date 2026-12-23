@@ -53,6 +53,7 @@ function printProgress(details: boolean) {
         if (details) console.log(event.report);
         break;
       case "building":
+      case "clarification":
       case "info":
         console.log(`\n${event.kidMessage}…`);
         break;
@@ -161,6 +162,7 @@ async function main(argv: string[]): Promise<number> {
       factory.bus.onProgress(printProgress(values.details));
       const result = await factory.fabricate(target);
       if (result.status === "ready") return 0;
+      if (result.status === "clarification") console.log("Réponds dans l'application (juego interface), puis relance « juego fabriquer ».");
       if (result.status === "paused") console.log(`\nPause : ${result.reason}`);
       // La ligne de commande est tenue par un adulte : avec --details, le rapport est déjà affiché.
       if (result.status === "needsAdult" && !values.details) console.log(`\n${result.report}`);

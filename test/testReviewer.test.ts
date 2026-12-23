@@ -125,3 +125,16 @@ test("relecteur : consigne de preuve générique (valeurs citées, convention no
   assert.match(system, /recopie dans le point la valeur de la spécification et la valeur du test/);
   assert.match(system, /convention \(repère, unité, indexation, ordre\)/);
 });
+
+test("relecteur : corrigés déclarés, verdict sans motif signalé, cases inconnues écartées, décisions transmises", async () => {
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const question = { issue: "Égalité", situation: "Égalité.", unclear: "On ne sait pas.", ask: "Que faire ?", answers: ["A", "B"], slots: ["win", "victoire"] };
+  const review = await new LlmTestReviewer(fakeLlm([{ compliant: false, issues: [question], fixed: [1, "P2"] }], calls)).review("spec", tests, {
+    decisions: [{ question: "Qui commence ?", answer: "Moi" }],
+  });
+  assert.deepEqual(review.fixed, [1, 2]);
+  assert.deepEqual(review.ambiguities![0]!.slots, ["win"]);
+  assert.match(JSON.stringify(calls[0]!.messages[1]), /decisions_de_l_enfant[\s\S]*Qui commence/);
+  const vague = await new LlmTestReviewer(fakeLlm([{ compliant: false, issues: [] }])).review("spec", tests);
+  assert.equal(vague.unexplained, true);
+});

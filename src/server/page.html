@@ -596,6 +596,7 @@
     designInterview: "Choisissons le style de ton jeu !",
     designGate: "Voici à quoi ton jeu va ressembler. Ça te plaît ?",
     implementing: "Tout est prêt pour fabriquer ton jeu !",
+    buildClarification: "J'ai une question sur les règles de ton jeu !",
     needsAdult: "Juego a besoin d'un adulte pour continuer.",
     playtest: "Ton jeu est prêt ! Joue avec, puis dis-moi ce que tu en penses.",
     feedback: "Alors, ton jeu t'a plu ?",
@@ -617,9 +618,9 @@
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     $("now").textContent = NOW[phase] ?? "";
-    if (phase === "specInterview" || phase === "designInterview") {
-            renderChat(phase === "specInterview" ? snapshot.specChat : snapshot.designChat);
-      if ((phase === "specInterview" ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(phase === "specInterview" ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
+    if (isSpecChat(phase) || phase === "designInterview") {
+            renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
+      if ((isSpecChat(phase) ? snapshot.specChat : snapshot.designChat).length === 0) renderQuick(isSpecChat(phase) ? ["Je veux un jeu de réflexion", "Un jeu à deux", "Je ne sais pas encore"] : ["Choisir les couleurs", "Choisir le nom"]);
       show("panel-chat");
       scrollChatToBottom();
     } else if (phase === "specGate") { renderCard(snapshot.card); show("panel-spec-gate"); }
@@ -630,6 +631,9 @@
     renderSheet(phase);
     updateDraftButton();
   }
+
+  /* Une question posée pendant la fabrication se traite dans la discussion sur l'idée. */
+  function isSpecChat(phase) { return phase === "specInterview" || phase === "buildClarification"; }
 
   function sheetFor(phase) {
     return ["designInterview", "designGate"].includes(phase) ? snapshot.designSheet : snapshot.specSheet;
@@ -649,7 +653,7 @@
     setLoader("Je réfléchis à ta réponse…");
     scrollChatToBottom();
     try {
-      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
+      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${isSpecChat(phase) ? "idee" : "style"}/message`, { text }, REPLY_TIMEOUT_MS);
       setLoader("");
       if (result.alertAdult) { $("adult").classList.add("visible"); $("adult-text").textContent = "Ton enfant a peut-être besoin de parler à quelqu'un."; }
       setAwaiting(false);
@@ -672,12 +676,12 @@
     if (awaitingReply) return;
     $("chat-error").textContent = "";
     setAwaiting(true);
-    const waiting = phase === "specInterview" ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu, ça prend un petit moment…";
+    const waiting = isSpecChat(phase) ? "J'écris la fiche complète de ton jeu, ça prend un petit moment…" : "Je dessine les maquettes de ton jeu, ça prend un petit moment…";
     $("now").textContent = waiting;
     setLoader(waiting);
     document.body.classList.add("working");
     try {
-      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${phase === "specInterview" ? "idee" : "style"}/terminer`, {});
+      const result = await api(`/api/projets/${encodeURIComponent(project.slug)}/${isSpecChat(phase) ? "idee" : "style"}/terminer`, {});
       // Une question de clarification est posée dans la discussion : ce n'est pas une erreur.
       if (!result.ok && result.pending) $("chat-error").textContent = result.kidMessage;
       else if (!result.ok && !result.clarification) showError(result.kidMessage ?? result.issues[0] ?? "Il manque encore quelque chose.", result.missing ? [] : result.issues);
@@ -785,6 +789,7 @@
       case "checkResult": addFeed(e.kidMessage, (e.details ?? []).join("\n"), e.ok ? "success" : "retry"); break;
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": if (!replay) $("bar").style.width = "100%"; addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
+      case "clarification": addFeed(e.kidMessage, "", "retry"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); if (!replay) refresh(); break;
     }
@@ -833,7 +838,7 @@
 
   /* ---------- Application : onglets, espace parent, configuration, vérification, avancement ---------- */
   const appState = { configured: false, parentCodeSet: false };
-  const PHASE_NAMES = { specInterview: "Entretien sur l'idée", specGate: "Validation de l'idée", designInterview: "Entretien sur le style", designGate: "Validation du style", implementing: "Fabrication", needsAdult: "Besoin d'un adulte", playtest: "Test du jeu", feedback: "Retours et améliorations", done: "Terminé" };
+  const PHASE_NAMES = { specInterview: "Entretien sur l'idée", specGate: "Validation de l'idée", designInterview: "Entretien sur le style", designGate: "Validation du style", implementing: "Fabrication", buildClarification: "Question sur les règles", needsAdult: "Besoin d'un adulte", playtest: "Test du jeu", feedback: "Retours et améliorations", done: "Terminé" };
   const VIEWS = ["start", "play", "projects", "config"];
   let currentView = "projects";
 
@@ -882,7 +887,7 @@
   /** Suppression et reprise : visibles dans l'écran du jeu, uniquement pendant une session parent (ouverte via Configuration). */
   function renderGameParent() {
     const q = currentProject();
-    $("rejected-open").hidden = !(parentSession && q && q.phase === "specInterview");
+    $("rejected-open").hidden = !(parentSession && q && isSpecChat(q.phase));
     const p = q;
     const box = $("game-parent");
     const show = currentView === "play" && Boolean(parentSession) && Boolean(p) && !creating;

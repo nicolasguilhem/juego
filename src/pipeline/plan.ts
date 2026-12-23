@@ -24,6 +24,8 @@ export interface PlanStep {
   lockTestsUnder?: string;
   /** Les tests produits doivent être relus par le Contrôleur de conformité contre la spec. */
   reviewTestsAgainstSpec?: boolean;
+  /** Une règle ambiguë relevée par la relecture est demandée à l'enfant (avant tout verrouillage). */
+  askChild?: boolean;
 }
 
 const COMMON = `Lis d'abord ~/juego/entrants/architecture-technique.md, ~/juego/entrants/specification.md et, s'il existe, ~/juego/entrants/design.md.`;
@@ -44,6 +46,7 @@ Ces tests ÉCHOUENT forcément (UnimplementedError) : c'est attendu à cette ét
       criteria: { analyze: true, tests: "compile", requireTestsUnder: "test/core/" },
       lockTestsUnder: "test/core/",
       reviewTestsAgainstSpec: true,
+      askChild: true,
     },
     {
       id: "2b-noyau",

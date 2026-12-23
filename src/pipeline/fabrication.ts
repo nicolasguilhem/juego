@@ -4,14 +4,17 @@ import type { AgentEvent, CodingAgent } from "../agent/opencode.ts";
 import { hasExecutableCode } from "../checks/coverage.ts";
 import { listFiles, runStaticChecks } from "../checks/staticChecks.ts";
 import type { FactoryConfig, Tier } from "../config.ts";
-import type { Guardian } from "../guardrails/guardian.ts";
+import { type Guardian, GuardianUnavailableError } from "../guardrails/guardian.ts";
 import { CHECK_MESSAGES, type ProgressBus, kidMessageForAgentEvent } from "../progress/events.ts";
 import { CommandError } from "../process/runner.ts";
 import type { Sbx } from "../sandbox/sbx.ts";
 import { type Project, sha256 } from "../storage/projectStore.ts";
+import { PointLedger } from "./ledger.ts";
 import { type PlanStep, buildAgentsMd } from "./plan.ts";
-import { reviewFeedback, reviewPoints, type TestReviewer } from "./testReviewer.ts";
+import { type Ambiguity, REPEATED_PREFIX, reviewFeedback, reviewPoints, type TestReviewer } from "./testReviewer.ts";
 import type { Verifier } from "./verifier.ts";
+
+export { GuardianUnavailableError };
 
 export interface FabricationDeps {
   config: FactoryConfig;
@@ -21,6 +24,10 @@ export interface FabricationDeps {
   bus: ProgressBus;
   guardian?: Guardian;
   testReviewer?: TestReviewer;
+  /** Pose à l'enfant les questions sur des règles ambiguës ; faux si aucune n'a pu être posée. */
+  askChild?: (questions: Array<Ambiguity & { pointId: number }>) => Promise<boolean>;
+  /** Décisions de l'enfant encore valables. */
+  decisions?: () => Array<{ question: string; answer: string }>;
   /** Générateur de suffixes uniques (injecté pour des tests déterministes). */
   uniqueId?: () => string;
   /** Attente entre deux nouvelles tentatives après une erreur d'infrastructure (injectée pour les tests). */
@@ -29,13 +36,26 @@ export interface FabricationDeps {
 
 export type StepOutcome =
   | { ok: true; commit: string; attempts: number }
-  | { ok: false; attempts: number; report: string };
+  | { ok: false; attempts: number; report: string; clarification?: true };
 
-export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; report: string };
+export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; report: string; clarification?: true };
 
-type AttemptResult = { ok: true; commit: string } | { ok: false; feedback: string; fromReview?: true };
+type AttemptResult =
+  | { ok: true; commit: string }
+  | { ok: false; feedback: string; fromReview?: true; progressed?: boolean; clarification?: true };
 
 const QUARANTINE = "quarantaine";
+
+/** Plafond absolu d'essais d'une étape, même quand chaque essai corrige des points. */
+const MAX_TOTAL_ATTEMPTS = 8;
+
+/** Au-delà de ce nombre de réponses de l'enfant sur une étape, plus de nouvelle question. */
+const MAX_BUILD_ANSWERS = 10;
+
+const sameQuestion = (a: string, b: string) => a.toLowerCase().replace(/\s+/g, " ").trim() === b.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Branche qui garde le dernier travail sans violation d'une étape relue. */
+export const draftBranch = (stepId: string) => `brouillon/${stepId}`;
 
 /** Fichiers hors lib/ et test/ que les outils Flutter réécrivent seuls (en plus du dossier de la plateforme hôte). */
 export const GENERATED_ARTIFACTS = ["pubspec.lock", "analysis_options.yaml"];
@@ -77,6 +97,7 @@ export class Fabrication {
         total: plan.length,
       });
       const outcome = await this.runStep(step);
+      if (!outcome.ok && outcome.clarification) return { ok: false, failedStep: step.id, report: "", clarification: true };
       if (!outcome.ok) {
         this.project.journal({ kind: "stepFailed", step: step.id, attempts: outcome.attempts, report: outcome.report });
         this.deps.bus.emitProgress({
@@ -90,25 +111,33 @@ export class Fabrication {
     return { ok: true };
   }
 
-  /** Points de la dernière relecture de tests de l'étape en cours, transmis au relecteur à la tentative suivante. */
-  private previousReviewIssues: string[] = [];
   private restoredNote = "";
 
   async runStep(step: PlanStep): Promise<StepOutcome> {
-    this.previousReviewIssues = [];
+    const openPoints = (): string[] =>
+      PointLedger.load(this.project, step.id)
+        .open()
+        .map((p) => (p.seen > 1 ? `${REPEATED_PREFIX} ${p.text}` : p.text));
     const max = this.deps.config.pipeline.maxAttemptsPerStep;
-    let feedback = "";
+    // Reprise : les points restés ouverts sont redonnés à l'agent.
+    let feedback = openPoints().length > 0 ? reviewFeedback(openPoints()) : "";
+    const cap = Math.max(MAX_TOTAL_ATTEMPTS, max);
+    let failures = 0;
+    let attempts = 0;
+    // Dernière tentative écartée avant d'être gardée : son travail n'est pas dans le dépôt de la suivante.
+    let discarded = false;
     const reports: string[] = [];
     let infraRetries = 0;
     const unresolvedBlock = (): string[] =>
-      this.previousReviewIssues.length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${reviewPoints(this.previousReviewIssues)}`] : [];
-    for (let attempt = 1; attempt <= max; attempt++) {
+      openPoints().length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${reviewPoints(openPoints())}`] : [];
+    for (let attempt = 1; failures < max && attempt <= cap; attempt++) {
+      attempts = attempt;
       this.restoredNote = "";
-      this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: max });
+      this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: Math.min(cap, attempt + max - failures - 1) });
       const tier = this.tierFor(step, attempt);
       let result: AttemptResult;
       try {
-        result = await this.attempt(step, attempt, tier, feedback);
+        result = await this.attempt(step, attempt, tier, feedback, discarded);
       } catch (error) {
         // Une panne d'infrastructure n'est pas la faute du code produit : elle ne consomme pas
         // de tentative et est rejouée de façon bornée, avec un délai croissant.
@@ -137,10 +166,13 @@ export class Fabrication {
         this.deps.bus.emitProgress({ type: "stepCompleted", stepId: step.id });
         return { ok: true, commit: result.commit, attempts: attempt };
       }
+      if (result.clarification) return { ok: false, attempts: attempt, report: "", clarification: true };
+      if (!result.progressed) failures++;
+      discarded = !result.fromReview;
       // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
       feedback =
-        !result.fromReview && this.previousReviewIssues.length > 0
-          ? `${result.feedback}\n\nPoints relevés par la relecture à une tentative précédente (non revérifiés depuis, à garder en tête) :\n${reviewPoints(this.previousReviewIssues)}`
+        !result.fromReview && openPoints().length > 0
+          ? `${result.feedback}\n\nPoints relevés par la relecture à une tentative précédente (non revérifiés depuis, à garder en tête) :\n${reviewPoints(openPoints())}`
           : result.feedback;
       if (this.restoredNote) feedback += `\n\n${this.restoredNote}`;
       reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
@@ -153,7 +185,7 @@ export class Fabrication {
         details: result.feedback.split("\n").slice(0, 20),
       });
     }
-    return { ok: false, attempts: max, report: [...reports, ...unresolvedBlock()].join("\n\n") };
+    return { ok: false, attempts, report: [...reports, ...unresolvedBlock()].join("\n\n") };
   }
 
   /** Niveau de modèle : celui de l'étape, puis frontier après `escalateAfter` échecs. */
@@ -167,6 +199,7 @@ export class Fabrication {
     attempt: number,
     tier: Tier,
     feedback: string,
+    discarded: boolean,
   ): Promise<AttemptResult> {
     const { sbx, agent, bus } = this.deps;
     const git = this.project.sourceGit;
@@ -189,9 +222,17 @@ export class Fabrication {
         }),
         inputs: this.collectInputs(),
       });
+      const resumed = step.reviewTestsAgainstSpec ? await this.restoreDraft(step, base, agentBox) : false;
+      const intro = !resumed
+        ? "Ta tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :"
+        : discarded
+          ? "Le dépôt contient ton dernier travail accepté par les contrôles : ne le réécris pas. Ta dernière tentative a été refusée et n'y est pas. Repars du dépôt en évitant ces problèmes :"
+          : "Ton travail précédent est déjà dans le dépôt : ne le réécris pas. Corrige uniquement les points suivants, sans toucher au reste :";
       const prompt = feedback
-        ? `${step.prompt}\n\nTa tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :\n${feedback}`
-        : step.prompt;
+        ? `${step.prompt}\n\n${intro}\n${feedback}`
+        : resumed
+          ? `${step.prompt}\n\nTon travail précédent est déjà dans le dépôt : complète-le sans le réécrire.`
+          : step.prompt;
       const run = await agent.run(agentBox, prompt, tier, (event) => this.relayAgentEvent(step.id, event));
       this.project.journal({ kind: "agentRun", step: step.id, attempt, tier, exitCode: run.exitCode, tokens: run.tokens, summary: run.summary.slice(0, 2000) });
       this.project.journal({
@@ -275,6 +316,9 @@ export class Fabrication {
       });
       if (!verification.ok) return { ok: false, feedback: verification.failures.join("\n\n") };
 
+      // Travail accepté par tous les contrôles : le prochain essai repartira de lui. main et les verrous ne bougent pas.
+      if (step.reviewTestsAgainstSpec) await git.git(["branch", "-f", draftBranch(step.id), candidate]);
+
       // 6. Relecture des tests contre la spécification, avant verrouillage.
       if (step.reviewTestsAgainstSpec && step.lockTestsUnder && this.deps.testReviewer) {
         const prefix = step.lockTestsUnder;
@@ -285,11 +329,31 @@ export class Fabrication {
           const coreApi = listFiles(join(worktree!, "lib", "core"))
             .filter((f) => f.endsWith(".dart"))
             .map((f) => ({ path: toPosix(relative(worktree!, f)), content: readFileSync(f, "utf8") }));
-          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, { coreApi, previousIssues: this.previousReviewIssues });
-          this.previousReviewIssues = review.issues;
+          const ledger = PointLedger.load(this.project, step.id);
+          const review = await this.deps.testReviewer.review(readFileSync(this.project.specificationPath, "utf8"), allTests, {
+            coreApi,
+            previousIssues: ledger.tagged("open"),
+            fixedIssues: ledger.tagged("fixed"),
+            decisions: this.deps.decisions?.(),
+          });
+          // Un verdict sans motif n'apprend rien sur les points connus : le registre reste tel quel.
+          const corrected = review.unexplained ? 0 : ledger.apply(review.issues, review.ambiguities, review.fixed);
           this.project.journal({ kind: "testReview", step: step.id, compliant: review.compliant, issues: review.issues, outOfScope: review.outOfScope });
-          if (!review.compliant)
-            return { ok: false, feedback: reviewFeedback(review.issues), fromReview: true };
+          if (!review.compliant) {
+            // Question déjà tranchée : la réponse connue devient la correction, sans reposer la question.
+            const decisions = this.deps.decisions?.() ?? [];
+            ledger.recordAnswers(
+              ledger.unanswered().flatMap((p) => {
+                const known = decisions.find((d) => sameQuestion(d.question, p.question.question));
+                return known ? [{ id: p.id, answer: known.answer }] : [];
+              }),
+            );
+            const answered = ledger.points.filter((p) => p.answer !== undefined).length;
+            const questions = answered >= MAX_BUILD_ANSWERS ? [] : ledger.unanswered().map((p) => ({ ...p.question, pointId: p.id }));
+            if (step.askChild && questions.length > 0 && (await this.deps.askChild?.(questions))) return { ok: false, feedback: "", clarification: true };
+            const open = ledger.open().map((p) => (p.seen > 1 ? `${REPEATED_PREFIX} ${p.text}` : p.text));
+            return { ok: false, feedback: reviewFeedback(open.length > 0 ? open : review.issues), fromReview: true, progressed: corrected > 0 };
+          }
         }
       }
 
@@ -299,6 +363,10 @@ export class Fabrication {
         this.lockAfterStep(step, worktree);
         this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
         await git.tag(`etape-${step.id}`);
+        if (step.reviewTestsAgainstSpec) {
+          await git.deleteBranch(draftBranch(step.id));
+          PointLedger.load(this.project, step.id).remove();
+        }
       } catch (error) {
         // L'étape est déjà fusionnée : la rejouer refairait le travail sur un main modifié. Pas de nouvelle tentative.
         throw new PostMergeError(step.id, error);
@@ -312,6 +380,18 @@ export class Fabrication {
       await git.deleteBranch(QUARANTINE).catch(() => undefined);
       await git.removeRemote(remote).catch(() => undefined);
     }
+  }
+
+  /** Replace dans la sandbox le travail gardé, s'il part toujours de main. */
+  private async restoreDraft(step: PlanStep, base: string, agentBox: string): Promise<boolean> {
+    const git = this.project.sourceGit;
+    const branch = draftBranch(step.id);
+    if (!(await git.isAncestor(base, branch))) return false;
+    const patch = await git.git(["diff", "--binary", "--no-renames", base, branch]);
+    if (patch === "") return false;
+    const applied = await this.deps.sbx.bash(agentBox, "# juego-draft\ngit apply --index --whitespace=nowarn", { stdin: patch });
+    if (applied.exitCode !== 0) this.project.journal({ kind: "draftNotRestored", step: step.id, message: applied.stderr.slice(-1000) });
+    return applied.exitCode === 0;
   }
 
   private lockAfterStep(step: PlanStep, worktree: string): void {
@@ -355,12 +435,6 @@ export class Fabrication {
 export class PostMergeError extends Error {
   constructor(stepId: string, cause: unknown) {
     super(`L'étape « ${stepId} » est fusionnée mais sa finalisation a échoué : ${(cause as Error).message}`);
-  }
-}
-
-export class GuardianUnavailableError extends Error {
-  constructor(cause?: string) {
-    super(`Le Gardien est indisponible : juego se met en pause plutôt que de continuer sans contrôle.${cause ? ` Cause : ${cause.slice(0, 400)}` : ""}`);
   }
 }
 

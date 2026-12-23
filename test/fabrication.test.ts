@@ -7,6 +7,7 @@ import { OpencodeAgent } from "../src/agent/opencode.ts";
 import { Factory } from "../src/factory.ts";
 import { Guardian } from "../src/guardrails/guardian.ts";
 import { Fabrication } from "../src/pipeline/fabrication.ts";
+import { SPEC_SLOTS } from "../src/workshops/specWorkshop.ts";
 import type { PlanStep } from "../src/pipeline/plan.ts";
 import type { ReviewContext, TestReviewer } from "../src/pipeline/testReviewer.ts";
 import { SandboxVerifier } from "../src/pipeline/verifier.ts";
@@ -191,7 +192,7 @@ test("étape 2a : un test désactivé est refusé ; la relecture reçoit l'API d
   assert.equal(call, 3, "essai 1 refusé (skip), essai 2 refusé par le relecteur, essai 3 accepté");
   assert.equal(contexts.length, 2, "le relecteur n'est pas appelé quand un test est désactivé");
   assert.deepEqual(contexts[0]!.previousIssues, []);
-  assert.deepEqual(contexts[1]!.previousIssues, ["cas 3 absent"]);
+  assert.deepEqual(contexts[1]!.previousIssues, ["[P1] cas 3 absent"]);
   assert.ok(contexts[0]!.coreApi?.some((f) => f.path === "lib/core/feedback.dart"));
   assert.ok(project.readMeta().completedSteps.includes("2a-tests-noyau"));
 });
@@ -257,7 +258,7 @@ test("échec final : le rapport pour l'adulte liste les points de relecture non 
   );
   const outcome = await fabrication.runStep(STEP_TESTS);
   assert.equal(outcome.ok, false);
-  if (!outcome.ok) assert.match(outcome.report, /non résolus à la fin :\n- cas 3 absent/);
+  if (!outcome.ok) assert.match(outcome.report, /non résolus à la fin :\n- .*cas 3 absent/);
 });
 
 test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'annonce, skip interdit à l'étape 2a", async () => {
@@ -268,6 +269,111 @@ test("consignes de l'agent : tests rouges tolérés seulement si l'étape l'anno
   const step2a = initialPlan().find((s) => s.id === "2a-tests-noyau")!;
   assert.match(step2a.prompt, /ÉCHOUENT forcément/);
   assert.match(step2a.prompt, /skip/);
+});
+
+test("étape relue : l'essai suivant repart du brouillon, et corriger un point ne consomme pas d'essai", async () => {
+  let reviews = 0;
+  const contexts: ReviewContext[] = [];
+  // Un point corrigé et un nouveau point à chaque relecture : quatre essais malgré un budget de trois.
+  const reviewer: TestReviewer = {
+    review: async (_spec, _tests, context) => {
+      contexts.push(context ?? {});
+      reviews++;
+      return reviews < 4 ? { compliant: false, issues: [`cas ${reviews} absent`], outOfScope: [], fixed: [reviews - 1] } : { compliant: true, issues: [], outOfScope: [] };
+    },
+  };
+  let call = 0;
+  const kept: boolean[] = [];
+  const prompts: string[] = [];
+  const { fabrication, project } = await setup(
+    {
+      agent: ({ dir, prompt }) => {
+        call++;
+        prompts.push(prompt);
+        kept.push(existsSync(join(dir, "test/core/essai_1_test.dart")));
+        write(dir, "lib/core/feedback.dart", `int f() => ${call};\n`);
+        write(dir, `test/core/essai_${call}_test.dart`, "void main() {}\n");
+      },
+      verify: () => verifyOutput({ test: 1 }),
+    },
+    undefined,
+    reviewer,
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.equal(call, 4);
+  assert.deepEqual(kept, [false, true, true, true]);
+  assert.match(prompts[1]!, /ne le réécris pas/);
+  assert.deepEqual(contexts[2]!.previousIssues, ["[P2] cas 2 absent"]);
+  assert.deepEqual(contexts[2]!.fixedIssues, ["[P1] cas 1 absent"]);
+  const git = new Git(new NodeCommandRunner(), project.sourceDir);
+  assert.equal((await git.git(["branch", "--list", "brouillon/*"])).trim(), "", "brouillon supprimé après validation");
+  assert.equal(existsSync(join(project.root, "brouillons", "points-2a-tests-noyau.json")), false);
+});
+
+async function ambiguousRule(failures: { card?: boolean; guardian?: boolean } = {}) {
+  const projectsDir = makeTempDir("juego-question-");
+  const runner = new FakeSandboxRunner({
+    agent: ({ dir }) => {
+      write(dir, "lib/core/feedback.dart", "int f() => 0;\n");
+      write(dir, "test/core/feedback_test.dart", "void main() {}\n");
+    },
+    verify: () => verifyOutput({ test: 1 }),
+  });
+  const good = readFileSync(SPEC, "utf8").replace(/## 10\. Décisions ouvertes[\s\S]*$/, "## 10. Décisions ouvertes\n\n- Aucune\n");
+  const reply = (body: unknown) => {
+    const system = (JSON.parse(String(body)) as { messages: Array<{ content: string }> }).messages[0]!.content;
+    if (/LISTE DE CONTRÔLE FIXE/.test(system))
+      return { compliant: false, issues: [{ issue: "Égalité non définie", situation: "Vous finissez à égalité.", unclear: "On ne sait pas qui gagne.", ask: "Que doit-il se passer ?", answers: ["Personne", "On rejoue"], slots: ["win"] }] };
+    if (/Rédacteur de spécifications/.test(system)) return { markdown: good };
+    if (/recalcules/.test(system)) return { examples: [] };
+    if (/Contrôleur de conformité/.test(system)) return { compliant: true, issues: [] };
+    if (failures.card && /pour un enfant de 10 ans/.test(system)) return "illisible";
+    if (failures.guardian && /Gardien de juego/.test(system) && String(body).includes("Que doit-il se passer")) return "illisible";
+    if (/pour un enfant de 10 ans/.test(system)) return { title: "t", goal: "g", howToPlay: ["h"], win: "w", lose: "l", levels: ["a", "b"], examples: [{ question: "q", answer: "r" }] };
+    if (/Interviewer/.test(system)) return { reply: "Merci !", quickReplies: [], slotUpdates: [], answeredClarification: true };
+    return { decision: "accept" };
+  };
+  const factory = new Factory({ ...TEST_CONFIG, projectsDir }, runner, {
+    env: { TEST_KEY: "k" },
+    fetch: async (_url, init) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(init.body)) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 }),
+  });
+  const project = await factory.store.create({ name: "Jeu", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
+  const slug = project.readMeta().slug;
+  project.setState({ ...project.readMeta().state, phase: "implementing", iteration: 1 });
+  writeFileSync(join(project.inputsDir, "fiche-jeu.json"), JSON.stringify({ slots: Object.fromEntries(SPEC_SLOTS.map((s) => [s.id, { value: "ok", status: "confirmed" }])) }));
+
+  return { factory, project, slug };
+}
+
+test("règle ambiguë : question à l'enfant, spécification corrigée, puis reprise de la fabrication", async () => {
+  const { factory, project, slug } = await ambiguousRule();
+  assert.equal((await factory.fabricate(slug)).status, "clarification");
+  assert.equal(project.readMeta().state.phase, "buildClarification");
+  assert.match(factory.readSnapshot(slug).specChat.at(-1)!.text, /Que doit-il se passer/);
+
+  await factory.specMessage(slug, "On rejoue");
+  const drafted = await factory.specDraft(slug);
+  assert.equal(drafted.ok, true);
+  assert.equal(project.readMeta().state.phase, "implementing");
+  const points = JSON.parse(readFileSync(join(project.root, "brouillons", "points-2a-tests-noyau.json"), "utf8")) as Array<{ answer?: string; status: string; text: string }>;
+  assert.equal(points[0]!.answer, "On rejoue");
+  assert.equal(points[0]!.status, "open");
+  assert.match(points[0]!.text, /La spécification a été précisée/);
+});
+
+test("règle ambiguë : une carte d'identité en échec ne retient pas la fabrication", async () => {
+  const { factory, project, slug } = await ambiguousRule({ card: true });
+  await factory.fabricate(slug);
+  await factory.specMessage(slug, "On rejoue");
+  assert.equal((await factory.specDraft(slug)).ok, true);
+  assert.equal(project.readMeta().state.phase, "implementing");
+});
+
+test("règle ambiguë : Gardien indisponible sur la question, la fabrication se met en pause", async () => {
+  const { factory, project, slug } = await ambiguousRule({ guardian: true });
+  assert.equal((await factory.fabricate(slug)).status, "paused");
+  assert.equal(project.readMeta().state.phase, "implementing");
 });
 
 /** Fait échouer les `sbx create` demandés, comme le fait sbx quand la sandbox ne démarre pas. */
@@ -343,4 +449,29 @@ test("projets sous le dossier de root : fabrication refusée avant toute sandbox
 
   factory.resumeAfterAdult(project.readMeta().slug);
   assert.equal(project.readMeta().state.phase, "implementing");
+});
+
+test("brouillon : un essai refusé par les contrôles ne remplace pas le dernier travail accepté", async () => {
+  let call = 0;
+  const prompts: string[] = [];
+  const contents: string[] = [];
+  const { fabrication } = await setup(
+    {
+      agent: ({ dir, prompt }) => {
+        call++;
+        prompts.push(prompt);
+        if (call > 1) contents.push(readFileSync(join(dir, "lib/core/feedback.dart"), "utf8"));
+        write(dir, "lib/core/feedback.dart", `int f() => ${call};\n`);
+        write(dir, "test/core/feedback_test.dart", `void main() {} // ${call}\n`);
+      },
+      // La vérification du deuxième essai échoue : son code ne doit pas être gardé.
+      verify: () => verifyOutput({ test: 1, ...(call === 2 ? { analyze: 1 } : {}) }),
+    },
+    undefined,
+    { review: async () => (call < 3 ? { compliant: false, issues: ["cas 1 absent"], outOfScope: [] } : { compliant: true, issues: [], outOfScope: [] }) },
+  );
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.deepEqual(contents, ["int f() => 1;\n", "int f() => 1;\n"]);
+  assert.match(prompts[2]!, /n'y est pas/);
 });
