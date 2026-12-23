@@ -93,11 +93,11 @@ export class HostBuilder {
 }
 
 /** Dernière version web disponible d'un projet, s'il y en a une. */
-export function webBuildDir(project: Project): string | undefined {
+export function webBuildDir(project: Project): { dir: string; iteration: number } | undefined {
   return [...project.readMeta().builds]
     .reverse()
-    .map((b) => join(project.buildsDir, `v${b.iteration}`, "web"))
-    .find((dir) => existsSync(join(dir, "index.html")));
+    .map((b) => ({ dir: join(project.buildsDir, `v${b.iteration}`, "web"), iteration: b.iteration }))
+    .find(({ dir }) => existsSync(join(dir, "index.html")));
 }
 
 /**

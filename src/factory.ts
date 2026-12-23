@@ -63,6 +63,8 @@ export class BusyError extends Error {}
 /** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
   private readonly interviewing = new Set<string>();
+  /** Versions web en cours de construction : une file par projet. */
+  private readonly webTasks = new Map<string, Promise<unknown>>();
   readonly store: ProjectStore;
   readonly bus: ProgressBus;
   readonly sbx: Sbx;
@@ -460,13 +462,38 @@ export class Factory {
     }
     this.applyEvent(project, { type: "buildSucceeded" });
     this.bus.emitProgress({ type: "buildReady", path: build.executable });
-    // Un échec de la version web ne remet pas en cause le jeu construit : il est consigné au journal.
-    await this.prepareWeb(meta.slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
+    // Sans attendre : l'enfant joue pendant que la version web se prépare. Son échec ne remet
+    // pas en cause le jeu construit, il est consigné au journal.
+    void this.prepareWeb(meta.slug).catch((error: Error) => project.journal({ kind: "webBuild", ok: false, log: error.message }));
     return { status: "ready", executable: build.executable };
   }
 
-  /** Construit la version web de la dernière version du jeu. */
-  async prepareWeb(slug: string): Promise<{ ok: boolean; log: string }> {
+  /**
+   * Construit la version web de la dernière version du jeu. Deux demandes pour un
+   * même projet passent l'une après l'autre.
+   */
+  prepareWeb(slug: string): Promise<{ ok: boolean; log: string }> {
+    const previous = this.webTasks.get(slug) ?? Promise.resolve();
+    const task = previous.catch(() => undefined).then(() => this.buildWeb(slug));
+    this.webTasks.set(slug, task);
+    const forget = () => {
+      if (this.webTasks.get(slug) === task) this.webTasks.delete(slug);
+    };
+    void task.then(forget, forget);
+    return task;
+  }
+
+  /** Vrai tant qu'une version web se construit pour ce projet (ou pour l'un des projets). */
+  isPreparingWeb(slug?: string): boolean {
+    return slug === undefined ? this.webTasks.size > 0 : this.webTasks.has(slug);
+  }
+
+  /** Attend la fin des versions web en cours pour ce projet. */
+  async webSettled(slug: string): Promise<void> {
+    await this.webTasks.get(slug)?.catch(() => undefined);
+  }
+
+  private async buildWeb(slug: string): Promise<{ ok: boolean; log: string }> {
     const project = this.store.open(slug);
     const last = project.readMeta().builds.at(-1);
     if (!last) throw new Error("Aucune version construite pour ce projet.");
@@ -475,7 +502,15 @@ export class Factory {
 
   /** Dossier de la version web à servir, s'il existe. */
   webDir(slug: string): string | undefined {
-    return this.store.list().includes(slug) ? webBuildDir(this.store.open(slug)) : undefined;
+    return this.webVersion(slug)?.dir;
+  }
+
+  /** Version web à servir ; `latest` est faux si elle est plus ancienne que le jeu. */
+  webVersion(slug: string): { dir: string; iteration: number; latest: boolean } | undefined {
+    if (!this.store.list().includes(slug)) return undefined;
+    const project = this.store.open(slug);
+    const found = webBuildDir(project);
+    return found && { ...found, latest: found.iteration === project.readMeta().builds.at(-1)?.iteration };
   }
 
   /** Lance la dernière version construite ; à la fermeture, juego passe au sondage. */

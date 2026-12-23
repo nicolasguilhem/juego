@@ -293,7 +293,7 @@
     <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
     <div class="actions" id="actions">
       <button class="secondary" id="play" type="button">Jouer à mon jeu</button>
-      <p id="web-play" hidden>Jouer sur un autre appareil :<br><a id="web-link" target="_blank" rel="noopener"></a></p>
+      <p id="web-play" hidden><span id="web-label"></span><br><a id="web-link" target="_blank" rel="noopener"></a><br><small id="web-note"></small></p>
       <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
     <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer la version web</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><p class="error" id="game-parent-error" role="alert"></p></div>
@@ -604,6 +604,19 @@
     done: "Bravo, ton jeu est terminé ! 🎉",
   };
 
+  function renderWebPlay(info, phase) {
+    const url = ["playtest", "feedback", "done"].includes(phase) ? info.webUrl : undefined;
+    const building = info.webBuilding && !url;
+    $("web-play").hidden = !url && !building;
+    $("web-link").textContent = url ?? "";
+    if (url) $("web-link").href = url; else $("web-link").removeAttribute("href");
+    $("web-label").textContent = building ? "La version pour le navigateur se prépare…" : info.webLocalOnly ? "Jouer dans le navigateur de cet ordinateur :" : "Jouer sur un autre appareil :";
+    const notes = [];
+    if (url && info.webOutdated) notes.push(info.webBuilding ? "C'est encore l'ancienne version de ton jeu : la nouvelle se prépare." : "C'est l'ancienne version de ton jeu : demande à un adulte de préparer la version web.");
+    if (url && info.webLocalOnly) notes.push("Pour jouer sur un autre appareil, un adulte doit ouvrir juego au réseau (option --reseau).");
+    $("web-note").textContent = notes.join(" ");
+  }
+
   async function refresh() {
     const data = await api("/api/projets");
     stations = data.stations; projects = data.projects;
@@ -619,7 +632,7 @@
     snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
-    if (snapshot.webUrl) { $("web-link").href = $("web-link").textContent = snapshot.webUrl; $("web-play").hidden = false; }
+    renderWebPlay(snapshot, phase);
     $("now").textContent = NOW[phase] ?? "";
     if (isSpecChat(phase) || phase === "designInterview") {
             renderChat(isSpecChat(phase) ? snapshot.specChat : snapshot.designChat);
@@ -833,9 +846,9 @@
     const button = $("game-web"), slug = currentSlug();
     $("game-parent-error").textContent = "";
     button.disabled = true; button.textContent = "Préparation en cours…";
-    try { await api(`/api/parent/projets/${encodeURIComponent(slug)}/web`, {}, 1800000); await refresh(); }
+    try { await api(`/api/parent/projets/${encodeURIComponent(slug)}/web`, {}, 1800000); }
     catch (e) { $("game-parent-error").textContent = e.message; }
-    finally { button.disabled = false; button.textContent = "Préparer la version web"; }
+    await refresh();
   });
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
@@ -906,9 +919,10 @@
     if (!show) return;
     $("game-resume").hidden = p.phase !== "needsAdult";
     $("game-resume").disabled = p.running;
-    $("game-delete").disabled = p.running;
+    $("game-delete").disabled = p.running || p.webBuilding;
+    $("game-web").textContent = p.webBuilding ? "Préparation en cours…" : "Préparer la version web";
     $("game-web").hidden = !["playtest", "feedback", "done"].includes(p.phase);
-    $("game-web").disabled = p.running;
+    $("game-web").disabled = p.running || p.webBuilding;
   }
 
   async function showView(view) {

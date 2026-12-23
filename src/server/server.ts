@@ -120,7 +120,7 @@ export function startServer(
         const projects = factory.store.list().map((slug) => {
           const meta = need().store.open(slug).readMeta();
           const last = meta.builds[meta.builds.length - 1];
-          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
+          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
         });
         return json(res, 200, { stations: STATIONS, projects, configured: true });
       }
@@ -137,7 +137,7 @@ export function startServer(
           return res.end(readFileSync(path));
         }
         if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
-        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), webUrl: webUrl(slug, req) });
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), ...webInfo(slug, req) });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
@@ -231,7 +231,7 @@ export function startServer(
       case "config":
         return { body: { path: configPath, exists: existsSync(configPath), config: readRawConfig(configPath), keys: keyStatus(), roles: ROLE_TIERS } };
       case "config/enregistrer": {
-        if (running.size > 0) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
+        if (running.size > 0 || factory?.isPreparingWeb()) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
         const config = saveConfig(body.config, configPath);
         useFactory(createFactory(config));
         return { body: { ok: true, keys: keyStatus() } };
@@ -252,17 +252,16 @@ export function startServer(
         if (parts[3] === "corriger") return { body: await need().specRepair(slug) };
         return { body: need().specRejectedDraft(slug) ?? { markdown: null, issues: [] } };
       }
+      // Pas de verrou `running` : l'enfant peut jouer pendant la construction.
       if (parts[2] === "web") {
-        running.add(slug);
-        try {
-          const result = await need().prepareWeb(slug);
-          if (!result.ok) throw new HttpError(503, `La version web n'a pas pu être construite.\n${result.log.slice(-600)}`);
-          return { body: { ok: true } };
-        } finally {
-          running.delete(slug);
-        }
+        if (need().isPreparingWeb(slug)) throw new HttpError(409, "La version web est déjà en préparation.");
+        const result = await need().prepareWeb(slug);
+        if (!result.ok) throw new HttpError(503, `La version web n'a pas pu être construite.\n${result.log.slice(-600)}`);
+        return { body: { ok: true } };
       }
       if (parts[2] === "supprimer") {
+        // La construction en cours écrirait dans le dossier supprimé.
+        if (need().isPreparingWeb(slug)) throw new HttpError(409, "La version web se prépare : attends qu'elle soit finie.");
         need().store.remove(slug);
         return { body: { ok: true } };
       }
@@ -288,13 +287,19 @@ export function startServer(
   );
   let gamesListening = false;
 
-  /** Adresse à ouvrir pour jouer dans le navigateur ; en réseau local, une adresse joignable des autres appareils. */
-  function webUrl(slug: string, req: IncomingMessage): string | undefined {
-    if (!gamesListening || !factory?.webDir(slug)) return undefined;
+  /**
+   * Version navigateur d'un jeu : son adresse (en réseau local, joignable des autres
+   * appareils), et si elle est en retard sur le jeu ou en préparation.
+   */
+  function webInfo(slug: string, req: IncomingMessage) {
+    if (!gamesListening || !factory) return {};
+    const webBuilding = factory.isPreparingWeb(slug);
+    const version = factory.webVersion(slug);
+    if (!version) return { webBuilding };
     const asked = String(req.headers.host).split(":")[0]!;
-    const lan = options.lan ? lanAddresses().sort((a, b) => Number(b.startsWith("192.168.")) - Number(a.startsWith("192.168."))) : [];
+    const lan = options.lan ? lanAddresses() : [];
     const name = lan.includes(asked) ? asked : (lan[0] ?? "127.0.0.1");
-    return `http://${name}:${gamesPort}/${slug}/`;
+    return { webBuilding, webUrl: `http://${name}:${gamesPort}/${slug}/`, webLocalOnly: lan.length === 0, webOutdated: !version.latest };
   }
 
   return new Promise((resolve) => {
@@ -312,12 +317,16 @@ export function startServer(
         }),
       );
     // Port des jeux occupé : l'interface démarre quand même, sans lien pour jouer dans le navigateur.
-    games.once("error", (error) => {
+    const unavailable = (error: Error) => {
       console.log(`Jeux dans le navigateur indisponibles (port ${gamesPort}) : ${error.message}`);
       ready();
-    });
+    };
+    games.once("error", unavailable);
     games.listen(gamesPort, host, () => {
       gamesListening = true;
+      // Une erreur plus tardive est seulement signalée : `ready` ne doit pas être rappelé.
+      games.off("error", unavailable);
+      games.on("error", (error) => console.log(`Serveur des jeux : ${error.message}`));
       ready();
     });
   });
@@ -404,11 +413,26 @@ export function isLocalHost(host: string | undefined, port: number, lan: string[
   return ["127.0.0.1", "localhost", ...lan].some((name) => host === `${name}:${port}`);
 }
 
-/** Adresses IPv4 privées de la machine (10/8, 172.16/12, 192.168/16). */
-export function lanAddresses(): string[] {
-  return Object.values(networkInterfaces())
-    .flatMap((list) => list ?? [])
-    .filter((a) => a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address))
+/** Cartes réseau de machines virtuelles et de conteneurs, reconnues à leur nom ou à leur adresse matérielle. */
+const VIRTUAL_NAME = /virtualbox|vboxnet|vmware|vmnet|vethernet|hyper-v|docker|^br-|^veth|virbr|wsl/i;
+const VIRTUALBOX_HOST_ONLY_MAC = /^0a:00:27/i;
+
+/**
+ * Adresses IPv4 privées de la machine (10/8, 172.16/12, 192.168/16), les plus
+ * probablement joignables d'abord : les cartes virtuelles passent en dernier (elles
+ * restent acceptées), puis 192.168.x est préféré.
+ */
+export function lanAddresses(interfaces = networkInterfaces()): string[] {
+  return Object.entries(interfaces)
+    .flatMap(([name, list]) =>
+      (list ?? [])
+        .filter((a) => a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address))
+        .map((a) => ({
+          address: a.address,
+          rank: (VIRTUAL_NAME.test(name) || VIRTUALBOX_HOST_ONLY_MAC.test(a.mac) ? 2 : 0) + (a.address.startsWith("192.168.") ? 0 : 1),
+        })),
+    )
+    .sort((a, b) => a.rank - b.rank)
     .map((a) => a.address);
 }
 

@@ -25,6 +25,7 @@ export type ViolationCode =
   | "forbiddenPath"
   | "forbiddenApi"
   | "hardcodedString"
+  | "unsupportedCharacter"
   | "skippedTest"
   | "networkPermission"
   | "invalidArb"
@@ -93,6 +94,7 @@ export function runStaticChecks(input: StaticCheckInput): StaticCheckReport {
     violations.push(...checkImports(rel, content, input.dartPackage));
     violations.push(...checkForbiddenApis(rel, content));
     if (rel.startsWith("lib/ui/")) violations.push(...checkHardcodedStrings(rel, content));
+    violations.push(...checkCharacters(rel, stripComments(content)));
   }
   for (const file of listFiles(join(input.dir, "test")).filter((f) => f.endsWith(".dart"))) {
     violations.push(...checkSkippedTests(toPosix(relative(input.dir, file)), readFileSync(file, "utf8")));
@@ -100,6 +102,7 @@ export function runStaticChecks(input: StaticCheckInput): StaticCheckReport {
   violations.push(...checkManifests(input.dir));
   const arb = readArb(input.dir);
   violations.push(...arb.violations);
+  violations.push(...checkCharacters("lib/l10n/app_fr.arb", arb.strings.map((s) => s.value).join("\n")));
   return { violations, arbStrings: arb.strings };
 }
 
@@ -377,6 +380,26 @@ export function checkHardcodedStrings(rel: string, content: string): Violation[]
     }
   }
   return violations;
+}
+
+/** Emojis, flèches et pictogrammes : absents de Roboto, la seule police de la version web. */
+const UNSUPPORTED_CHARACTERS = /[\u2190-\u21ff\u2300-\u23ff\u25a0-\u27bf\u2b00-\u2bff\ufe0f\u{1f000}-\u{1faff}]/gu;
+
+export function checkCharacters(rel: string, content: string): Violation[] {
+  // `\u{1F600}` écrit dans le code Dart est affiché comme le caractère lui-même.
+  const text = content.replace(/\\u(?:\{([0-9a-fA-F]{1,6})\}|([0-9a-fA-F]{4}))/g, (escape, long?: string, short?: string) => {
+    const point = Number.parseInt((long ?? short)!, 16);
+    return point <= 0x10ffff ? String.fromCodePoint(point) : escape;
+  });
+  const found = [...new Set(text.match(UNSUPPORTED_CHARACTERS))];
+  if (found.length === 0) return [];
+  return [
+    {
+      code: "unsupportedCharacter",
+      path: rel,
+      detail: `Caractères impossibles à afficher dans la version navigateur : ${found.join(" ")}. Retire les emojis et symboles : écris des mots, ou dessine la forme par le code.`,
+    },
+  ];
 }
 
 const SKIP_PATTERNS = [/\bskip\s*:/, /@Skip\b/, /\bmarkTestSkipped\b/];

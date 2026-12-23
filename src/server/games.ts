@@ -48,13 +48,15 @@ export function createGamesServer(webDir: (slug: string) => string | undefined, 
       }
       const file = resolve(join(root, match[2].endsWith("/") ? `${match[2]}index.html` : match[2]));
       if (!file.startsWith(resolve(root) + sep) || !existsSync(file) || !statSync(file).isFile()) return reply(404, "Introuvable");
+      // Lu avant l'en-tête : une erreur de lecture doit encore pouvoir donner une réponse d'erreur.
+      const body = req.method === "HEAD" ? undefined : readFileSync(file);
       res.writeHead(200, {
         "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
         "Content-Security-Policy": CSP,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-cache",
       });
-      res.end(req.method === "HEAD" ? undefined : readFileSync(file));
+      res.end(body);
     } catch {
       reply(400, "Requête invalide");
     }
