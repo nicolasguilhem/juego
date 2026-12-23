@@ -66,8 +66,15 @@ export class FeedbackWorkshop {
     for (const text of [survey.loved, survey.annoyed, survey.wish, survey.bug].filter(Boolean)) {
       const verdict = await guardian.check(text, "kidMessage");
       if (verdict.decision !== "accept") {
-        project.journal({ kind: "guardianStop", workshop: "retours", category: verdict.category, alertAdult: verdict.alertAdult ?? false });
-        return { proposals: [], ideasForLater: [], kidMessage: verdict.kidMessage ?? "Peux-tu le dire autrement ?" };
+        project.journal({ kind: "guardianStop", workshop: "retours", category: verdict.category, alertAdult: verdict.alertAdult ?? false, cause: verdict.error });
+        return {
+          proposals: [],
+          ideasForLater: [],
+          kidMessage:
+            verdict.decision === "unavailable"
+              ? "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !"
+              : (verdict.kidMessage ?? "Peux-tu le dire autrement ?"),
+        };
       }
     }
     writeFileSync(join(project.feedbackDir, `sondage-iteration-${iteration}.json`), `${JSON.stringify(survey, null, 2)}\n`);

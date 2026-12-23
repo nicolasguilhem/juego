@@ -101,6 +101,8 @@ export class Factory {
     return new LlmClient(this.config, new Budget(this.config.llm.maxTokensPerProject, used), {
       fetch: this.options.fetch,
       env: this.env,
+      onRetry: (role, info) => project.journal({ kind: "llmRetry", role, ...info }),
+      onError: (role, cause) => project.journal({ kind: "llmError", role, cause }),
       onUsage: (role, tier, usage, meta) =>
         project.journal({
           kind: "llmUsage",

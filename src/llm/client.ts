@@ -28,10 +28,16 @@ export class LlmError extends Error {
   constructor(
     message: string,
     readonly retriable: boolean,
+    readonly status?: number,
   ) {
     super(message);
   }
 }
+
+/** Attentes successives après un 429 : les quotas des fournisseurs se comptent à la minute. */
+const RATE_LIMIT_DELAYS_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
+/** Au-delà, un en-tête Retry-After est ramené à cette durée pour ne pas bloquer l'interface. */
+const MAX_RETRY_AFTER_MS = 90_000;
 
 export class BudgetExceededError extends Error {
   constructor(readonly used: number, readonly limit: number) {
@@ -75,6 +81,12 @@ export interface LlmClientOptions {
   env?: Record<string, string | undefined>;
   /** Appelé après chaque requête, pour le journal et l'espace parent. */
   onUsage?: (role: Role, tier: Tier, usage: Usage, meta: { model: string; provider: string }) => void;
+  /** Appelé avant chaque nouvelle attente après un 429. */
+  onRetry?: (role: Role, info: { attempt: number; delayMs: number; cause: string }) => void;
+  /** Appelé quand un appel échoue définitivement, avec sa cause. */
+  onError?: (role: Role, cause: string) => void;
+  /** Injectable pour les tests. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -95,6 +107,29 @@ export class LlmClient {
   }
 
   async chat(role: Role, messages: ChatMessage[], opts: { tier?: Tier; jsonMode?: boolean } = {}): Promise<ChatResult> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.request(role, messages, opts);
+      } catch (error) {
+        const fallback = RATE_LIMIT_DELAYS_MS[attempt - 1];
+        if (error instanceof RateLimitError && fallback !== undefined) {
+          // Retry-After ne peut qu'allonger l'attente prévue, jamais la raccourcir.
+          const delayMs = Math.max(fallback, Math.min(error.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS));
+          this.options.onRetry?.(role, { attempt, delayMs, cause: error.message });
+          await this.sleep(delayMs);
+          continue;
+        }
+        this.options.onError?.(role, (error as Error).message);
+        throw error;
+      }
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return this.options.sleep ? this.options.sleep(ms) : delay(ms);
+  }
+
+  private async request(role: Role, messages: ChatMessage[], opts: { tier?: Tier; jsonMode?: boolean }): Promise<ChatResult> {
     this.budget.ensureAvailable();
     const tier = opts.tier ?? tierForRole(this.config, role);
     const ref = this.config.llm.tiers[tier];
@@ -122,10 +157,12 @@ export class LlmClient {
       const text = await response.text().catch(() => "");
       // Certains fournisseurs refusent response_format : on réessaie sans.
       if (opts.jsonMode && response.status === 400 && /response_format/i.test(text)) {
-        return this.chat(role, messages, { tier, jsonMode: false });
+        return this.request(role, messages, { tier, jsonMode: false });
       }
       const retriable = response.status === 429 || response.status >= 500;
-      throw new LlmError(`Erreur ${response.status} du fournisseur ${provider.id} : ${text.slice(0, 300)}`, retriable);
+      const message = `Erreur ${response.status} du fournisseur ${provider.id} : ${text.slice(0, 300)}`;
+      if (response.status === 429) throw new RateLimitError(message, parseRetryAfter(response.headers.get("retry-after")));
+      throw new LlmError(message, retriable, response.status);
     }
 
     const data = (await response.json()) as {
@@ -171,8 +208,9 @@ export class LlmClient {
       try {
         result = await this.chat(role, conversation, { tier: opts.tier, jsonMode: true });
       } catch (error) {
-        if (error instanceof LlmError && error.retriable && attempt < maxAttempts) {
-          await delay(500 * 2 ** attempt);
+        // Les 429 ont déjà épuisé leurs attentes dans chat().
+        if (error instanceof LlmError && error.retriable && error.status !== 429 && attempt < maxAttempts) {
+          await this.sleep(500 * 2 ** attempt);
           continue;
         }
         throw error;
@@ -190,8 +228,25 @@ export class LlmClient {
         { role: "user", content: `Ta réponse n'est pas valide (${lastError}). Corrige-la et renvoie uniquement le JSON.` },
       );
     }
-    throw new LlmError(`Réponse JSON invalide après ${maxAttempts} essais : ${lastError}`, false);
+    const cause = `Réponse JSON invalide après ${maxAttempts} essais : ${lastError}`;
+    this.options.onError?.(role, cause);
+    throw new LlmError(cause, false);
   }
+}
+
+class RateLimitError extends LlmError {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number | undefined,
+  ) {
+    super(message, true, 429);
+  }
+}
+
+/** En-tête Retry-After en secondes ; la forme « date » est ignorée. */
+function parseRetryAfter(value: string | null): number | undefined {
+  const seconds = Number(value ?? "");
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
 }
 
 export function parseJsonLoose(text: string): { ok: true; value: unknown } | { ok: false; error: string } {

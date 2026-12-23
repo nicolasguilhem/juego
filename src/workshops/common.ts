@@ -224,7 +224,7 @@ export async function interviewTurn(ctx: InterviewContext, kidText: string): Pro
         ? "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !"
         : [inbound.kidMessage, inbound.alternative].filter(Boolean).join(" ");
     ctx.files.appendHistory(ctx.iteration, { from: "factory", text: reply });
-    ctx.project.journal({ kind: "guardianStop", workshop: ctx.files.name, category: inbound.category, decision: inbound.decision, alertAdult: inbound.alertAdult ?? false });
+    ctx.project.journal({ kind: "guardianStop", workshop: ctx.files.name, category: inbound.category, decision: inbound.decision, alertAdult: inbound.alertAdult ?? false, cause: inbound.error });
     return { reply, quickReplies: [], sheet, complete: isComplete(sheet, ctx.slots), guardian: inbound, alertAdult: inbound.alertAdult };
   }
 

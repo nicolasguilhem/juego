@@ -231,6 +231,16 @@ test("retours : les idées impossibles vont dans la boîte à idées, les autres
   assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /en ligne/);
 });
 
+test("retours : Gardien indisponible, l'enfant est invité à réessayer et non à reformuler", async () => {
+  const project = await newProject(true);
+  const llm = fakeLlm([]);
+  const guardian = new Guardian();
+  const feedback = new FeedbackWorkshop({ project, llm, guardian, design: new DesignWorkshop({ project, llm, guardian }) });
+  const result = await feedback.submit({ smiley: 5, loved: "les couleurs" });
+  assert.match(result.kidMessage ?? "", /petite pause/);
+  assert.deepEqual(result.proposals, []);
+});
+
 test("entretien : la consigne liste les cases restantes, relance la confirmation puis annonce la fin", async () => {
   const project = await newProject();
   const calls: Array<{ model: string; messages: unknown[] }> = [];

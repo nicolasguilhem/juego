@@ -59,3 +59,46 @@ test("onUsage reçoit tokens séparés, durée, modèle et fournisseur", async (
   assert.ok(seen[0]!.usage.durationMs >= 0);
   assert.deepEqual(seen[0]!.meta, { model: "grand", provider: "test" });
 });
+
+function rateLimited(failures: number, headers: Record<string, string> = {}) {
+  let requests = 0;
+  const waits: number[] = [];
+  const retries: string[] = [];
+  const errors: string[] = [];
+  const llm = new LlmClient(TEST_CONFIG, new Budget(1_000_000), {
+    env: { TEST_KEY: "k" },
+    fetch: async () => {
+      if (++requests <= failures) return new Response("rate_limit_exceeded", { status: 429, headers });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"n": 1}' } }] }), { status: 200 });
+    },
+    sleep: async (ms) => void waits.push(ms),
+    onRetry: (_role, info) => retries.push(info.cause),
+    onError: (_role, cause) => errors.push(cause),
+  });
+  return { llm, waits, retries, errors, requests: () => requests };
+}
+
+test("429 : attentes croissantes puis réussite, cause signalée", async () => {
+  const t = rateLimited(3);
+  await t.llm.chat("guardian", []);
+  assert.deepEqual(t.waits, [5_000, 10_000, 20_000]);
+  assert.match(t.retries[0]!, /429.*rate_limit_exceeded/);
+  assert.deepEqual(t.errors, []);
+});
+
+test("429 : Retry-After allonge l'attente, dans la limite prévue", async () => {
+  const longer = rateLimited(2, { "retry-after": "30" });
+  await longer.llm.chat("guardian", []);
+  assert.deepEqual(longer.waits, [30_000, 30_000]);
+  const huge = rateLimited(1, { "retry-after": "3600" });
+  await huge.llm.chat("guardian", []);
+  assert.deepEqual(huge.waits, [90_000]);
+});
+
+test("429 persistant : abandon sans multiplier les essais dans chatJson", async () => {
+  const t = rateLimited(Number.POSITIVE_INFINITY);
+  await assert.rejects(t.llm.chatJson("guardian", [], z.object({ n: z.number() })), /429/);
+  assert.equal(t.requests(), 6);
+  assert.equal(t.errors.length, 1);
+  assert.match(t.errors[0]!, /429/);
+});
