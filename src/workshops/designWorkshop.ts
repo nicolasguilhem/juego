@@ -55,7 +55,6 @@ export const DESIGN_SLOTS: SlotDefinition[] = [
   { id: "buttons", label: "La forme des boutons", hint: "pill (très arrondis), rounded (arrondis) ou square (carrés)", required: true },
   { id: "animations", label: "Les animations", hint: "calm (calmes) ou lively (joyeuses), toujours courtes", required: true },
   { id: "icon", label: "L'icône", hint: "une forme et une couleur de la palette de jeu (ex. étoile bleue)", required: true },
-  { id: "mascot", label: "La mascotte", hint: "petit personnage dessiné avec des formes simples, ou « aucune »", required: false },
 ];
 
 export function designInterviewPrompt(revisionReason?: string): string {
@@ -98,7 +97,7 @@ export const DESIGN_REJECTION_REASONS: Record<string, { label: string; slots: st
   name: { label: "Le nom", slots: ["gameName"] },
   buttons: { label: "La forme des boutons", slots: ["buttons"] },
   board: { label: "Le plateau", slots: ["mood"] },
-  icon: { label: "L'icône ou la mascotte", slots: ["icon", "mascot"] },
+  icon: { label: "L'icône", slots: ["icon"] },
   other: { label: "Autre chose", slots: [] },
 };
 
@@ -150,7 +149,7 @@ export class DesignWorkshop {
     }
     const spec = existsSync(project.specificationPath) ? readFileSync(project.specificationPath, "utf8") : "";
     const notes = await llm.chatJson("designer", [
-      { role: "system", content: "Rédige design.md en Markdown, en français : ambiance, identité (nom, icône, mascotte dessinée en formes), règles de mise en page du plateau propres à ce jeu, ton des textes. Ne redéfinis ni les couleurs ni les jetons (fournis par juego), n'ajoute ni image ni police externe. Réponds en JSON : {\"markdown\": \"...\"}" },
+      { role: "system", content: "Rédige design.md en Markdown, en français : ambiance, identité (nom, icône), règles de mise en page du plateau propres à ce jeu, ton des textes. Ne redéfinis ni les couleurs ni les jetons (fournis par juego), n'ajoute ni image ni police externe. Réponds en JSON : {\"markdown\": \"...\"}" },
       { role: "user", content: `<fiche_de_style>\n${sheetToText(sheet, DESIGN_SLOTS)}\n</fiche_de_style>\n<jetons>\n${JSON.stringify(tokens)}\n</jetons>\n<specification>\n${spec}\n</specification>` },
     ], z.object({ markdown: z.string().min(50) }));
     const verdict = await guardian.check(notes.markdown, "factoryOutput");

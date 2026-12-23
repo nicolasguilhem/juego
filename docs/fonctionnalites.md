@@ -27,7 +27,7 @@ En cas de refus, l'enfant choisit ce qui ne va pas (les règles, la façon de ga
 
 ## Phase 3 — Mon style
 
-Le Designer remplit la fiche de style : nom du jeu, ambiance, couleur principale, forme des boutons, animations, icône, mascotte facultative. Les choix sont fermés : six couleurs d'interface dont le contraste est garanti dans les thèmes clair et sombre, trois formes de boutons, deux styles d'animation. Les couleurs des pièces du jeu restent celles de la palette accessible, une forme par couleur.
+Le Designer remplit la fiche de style : nom du jeu, ambiance, couleur principale, forme des boutons, animations, icône. Les choix sont fermés : six couleurs d'interface dont le contraste est garanti dans les thèmes clair et sombre, trois formes de boutons, deux styles d'animation. Les couleurs des pièces du jeu restent celles de la palette accessible, une forme par couleur.
 
 Les jetons de design sont calculés par le code à partir des choix ; le Designer rédige seulement `design.md` (ambiance, identité, mise en page du plateau), relu par le Gardien.
 

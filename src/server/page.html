@@ -388,7 +388,7 @@
   const SLOT_LABELS = {
     idea: "Mon idée", goal: "Le but", turn: "Comment on joue", win: "Je gagne si…", lose: "Je perds si…", modes: "Les façons de jouer",
     levels: "Les niveaux", hidden: "Le secret", board: "Le plateau", examples: "Des exemples",
-    gameName: "Le nom du jeu", mood: "L'ambiance", color: "La couleur", buttons: "Les boutons", animations: "Les animations", icon: "L'icône", mascot: "La mascotte",
+    gameName: "Le nom du jeu", mood: "L'ambiance", color: "La couleur", buttons: "Les boutons", animations: "Les animations", icon: "L'icône",
   };
   const $ = (id) => document.getElementById(id);
   let stations = [], projects = [], snapshot = null, adultPresent = false, pendingGate = null, creating = false;
@@ -581,6 +581,7 @@
     const source = snapshot && snapshot.sheet ? snapshot.sheet : null;
     if (!source) return;
     for (const [id, slot] of Object.entries(source.slots)) {
+      if (!(id in SLOT_LABELS)) continue; // case retirée, encore présente dans une ancienne fiche
       const li = document.createElement("li");
       li.dataset.status = slot.status;
       li.innerHTML = "<strong></strong><span></span>";
