@@ -299,14 +299,46 @@ export function checkForbiddenApis(rel: string, content: string): Violation[] {
 }
 
 const HARDCODED_PATTERNS = [
-  /\b(?:Text|SelectableText|Tooltip)\s*\(\s*(['"])((?:(?!\1).)*)\1/g,
-  /\b(?:label|semanticsLabel|semanticLabel|tooltip|hintText|labelText|message|title)\s*:\s*(['"])((?:(?!\1).)*)\1/g,
+  /\b(?:Text|SelectableText|Tooltip)\s*\(\s*(?=['"])/g,
+  /\b(?:label|semanticsLabel|semanticLabel|tooltip|hintText|labelText|message|title)\s*:\s*(?=['"])/g,
 ];
 
-/** Vrai si la chaîne contient des lettres visibles hors interpolations (`$x`, `${...}`). */
-export function hasVisibleLetters(literal: string): boolean {
-  const withoutInterpolation = literal.replace(/\$\{[^}]*\}/g, "").replace(/\$[A-Za-z_]\w*/g, "");
-  return /[A-Za-zÀ-ÿ]/.test(withoutInterpolation);
+/**
+ * Lit la chaîne Dart qui commence à `start`. Les interpolations `${...}` peuvent
+ * contenir des guillemets identiques à ceux de la chaîne : ils sont suivis
+ * jusqu'à l'accolade fermante. `visible` indique des lettres écrites en dur,
+ * dans la chaîne ou dans une chaîne imbriquée.
+ */
+function readDartString(code: string, start: number): { end: number; visible: boolean } {
+  const c = code[start]!;
+  const quote = code.startsWith(c.repeat(3), start) ? c.repeat(3) : c;
+  let text = "";
+  let visible = false;
+  let i = start + quote.length;
+  while (i < code.length && !code.startsWith(quote, i)) {
+    if (quote.length === 1 && code[i] === "\n") break;
+    if (code[i] === "\\") {
+      i += 2;
+    } else if (code.startsWith("${", i)) {
+      let depth = 1;
+      for (i += 2; i < code.length && depth > 0; ) {
+        if (code[i] === "'" || code[i] === '"') {
+          const nested = readDartString(code, i);
+          visible ||= nested.visible;
+          i = nested.end;
+          continue;
+        }
+        if (code[i] === "{") depth++;
+        else if (code[i] === "}") depth--;
+        i++;
+      }
+    } else {
+      text += code[i];
+      i++;
+    }
+  }
+  const end = code.startsWith(quote, i) ? i + quote.length : i;
+  return { end, visible: visible || /[A-Za-zÀ-ÿ]/.test(text.replace(/\$[A-Za-z_]\w*/g, "")) };
 }
 
 /** Aucune chaîne affichée ne doit être écrite en dur : tout passe par app_fr.arb. */
@@ -315,8 +347,11 @@ export function checkHardcodedStrings(rel: string, content: string): Violation[]
   const violations: Violation[] = [];
   for (const re of HARDCODED_PATTERNS) {
     for (const m of code.matchAll(re)) {
-      if (!hasVisibleLetters(m[2] ?? "")) continue;
-      violations.push({ code: "hardcodedString", path: rel, detail: `Chaîne en dur : « ${m[2]!.slice(0, 40)} ». Utiliser app_fr.arb.` });
+      const start = m.index + m[0].length;
+      const { end, visible } = readDartString(code, start);
+      if (!visible) continue;
+      const excerpt = code.slice(start + 1, end - 1).slice(0, 40);
+      violations.push({ code: "hardcodedString", path: rel, detail: `Chaîne en dur : « ${excerpt} ». Utiliser app_fr.arb.` });
     }
   }
   return violations;

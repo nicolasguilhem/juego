@@ -59,6 +59,13 @@ test("les chaînes affichées en dur sont refusées, les interpolations accepté
   assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('$score')\nText('${l10n.title}')\nText('42')").length, 0);
 });
 
+test("interpolations contenant des apostrophes : acceptées, sauf texte écrit en dur à l'intérieur", () => {
+  const ok = "label: '${l10n.turnLabel(name)}. ${l10n.horses('$a', '$b')}${d == null ? '' : '. ${l10n.die('$d')}'}',";
+  assert.deepEqual(checkHardcodedStrings("lib/ui/a.dart", ok), []);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('${won ? 'Gagné' : l10n.lost}')").length, 1);
+  assert.equal(checkHardcodedStrings("lib/ui/a.dart", "Text('${l10n.die('$d')} points')").length, 1);
+});
+
 test("pubspec : liste blanche, sources git et dependency_overrides", () => {
   const deps = parsePubspecDependencies(`${PUBSPEC}  http: ^1.0.0\n`);
   assert.deepEqual(deps.sections.dev_dependencies?.map((d) => d.name), ["flutter_test", "http"]);

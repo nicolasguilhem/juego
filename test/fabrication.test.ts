@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { makeTempDir } from "./helpers/tmp.ts";
@@ -420,6 +420,42 @@ test("erreur d'infrastructure persistante : limite atteinte, rapport complet pou
   if (!outcome.ok) assert.match(outcome.report, /failed to run sandbox container/);
   assert.equal(project.readJournal().filter((e) => e.kind === "infraError").length, 3, "1 échec + 2 nouvelles tentatives");
   assert.ok(project.readJournal().some((e) => e.kind === "stepFailed"));
+});
+
+test("droits changés sur le dépôt du jeu : la fabrication continue", async () => {
+  const { project, fabrication } = await setup(AGENT_OK);
+  await project.sourceGit.git(["config", "core.filemode", "true"]);
+  chmodSync(join(project.sourceDir, "pubspec.yaml"), 0o755);
+  assert.notEqual(await project.sourceGit.localChanges(), "");
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, true);
+});
+
+test("dépôt du jeu modifié : arrêt avant de lancer l'agent", async () => {
+  const { project, fabrication, runner } = await setup({ agent: () => assert.fail("agent lancé"), verify: () => verifyOutput({}) });
+  write(project.sourceDir, "lib/l10n/app_fr.arb", "{}\n");
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /modifiés en dehors de juego[\s\S]*app_fr\.arb/);
+  assert.equal(runner.commands.filter((c) => c[0] === "sbx").length, 0);
+});
+
+test("fusion refusée : arrêt immédiat, sans relancer l'agent, cause en tête du rapport", async () => {
+  let runs = 0;
+  const { project, fabrication, sleeps } = await setup({
+    agent: (context) => {
+      runs++;
+      // Un fichier non suivi sur l'hôte, que la fusion écraserait.
+      write(project.sourceDir, "test/core/feedback_test.dart", "// local\n");
+      return AGENT_OK.agent(context);
+    },
+    verify: AGENT_OK.verify,
+  });
+  const outcome = await fabrication.runStep(STEP_TESTS);
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.report, /^L'étape « 2a-tests-noyau » a passé les contrôles mais sa fusion/);
+  assert.equal(runs, 1);
+  assert.deepEqual(sleeps, []);
 });
 
 test("CommandError garde la fin de stderr, où se trouve la vraie cause", () => {

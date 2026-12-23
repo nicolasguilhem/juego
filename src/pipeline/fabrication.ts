@@ -114,6 +114,16 @@ export class Fabrication {
   private restoredNote = "";
 
   async runStep(step: PlanStep): Promise<StepOutcome> {
+    // Un dépôt modifié ferait échouer la fusion après tout le travail de l'agent : arrêt avant de le lancer.
+    await this.project.sourceGit.ignoreFileModes();
+    const changes = await this.project.sourceGit.localChanges();
+    if (changes !== "") {
+      return {
+        ok: false,
+        attempts: 0,
+        report: `Des fichiers du dépôt du jeu (${this.project.sourceDir}) ont été modifiés en dehors de juego. Un adulte doit les annuler ou les enregistrer avec git, puis reprendre la fabrication :\n${changes}`,
+      };
+    }
     const openPoints = (): string[] =>
       PointLedger.load(this.project, step.id)
         .open()
@@ -139,6 +149,10 @@ export class Fabrication {
       try {
         result = await this.attempt(step, attempt, tier, feedback, discarded);
       } catch (error) {
+        if (error instanceof MergeError) {
+          this.project.journal({ kind: "mergeError", step: step.id, attempt, message: error.message });
+          return { ok: false, attempts: attempt, report: finalReport(error.message, reports, unresolvedBlock()) };
+        }
         // Une panne d'infrastructure n'est pas la faute du code produit : elle ne consomme pas
         // de tentative et est rejouée de façon bornée, avec un délai croissant.
         if (!(error instanceof CommandError)) throw error;
@@ -147,8 +161,8 @@ export class Fabrication {
         const final = infraRetries >= limit;
         this.project.journal({ kind: "infraError", step: step.id, attempt, retry: final ? undefined : infraRetries + 1, maxRetries: limit, final, message: detail });
         if (final) {
-          reports.push(`Erreur d'infrastructure, abandon après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`);
-          return { ok: false, attempts: attempt, report: [...reports, ...unresolvedBlock()].join("\n\n") };
+          const cause = `Erreur d'infrastructure, abandon après ${infraRetries} nouvelle(s) tentative(s) automatique(s) :\n${detail}`;
+          return { ok: false, attempts: attempt, report: finalReport(cause, reports, unresolvedBlock()) };
         }
         const delay = this.deps.config.pipeline.infraRetryDelayMs * 2 ** infraRetries;
         infraRetries++;
@@ -185,7 +199,8 @@ export class Fabrication {
         details: result.feedback.split("\n").slice(0, 20),
       });
     }
-    return { ok: false, attempts, report: [...reports, ...unresolvedBlock()].join("\n\n") };
+    const last = reports.pop() ?? "";
+    return { ok: false, attempts, report: finalReport(last, reports, unresolvedBlock()) };
   }
 
   /** Niveau de modèle : celui de l'étape, puis frontier après `escalateAfter` échecs. */
@@ -358,7 +373,12 @@ export class Fabrication {
       }
 
       // 7. Fusion en avance rapide, verrouillage, commit de la progression.
-      await git.fastForward("main", candidate);
+      try {
+        await git.fastForward("main", candidate);
+      } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+        throw new MergeError(step.id, error);
+      }
       try {
         this.lockAfterStep(step, worktree);
         this.project.updateMeta((m) => ({ ...m, completedSteps: [...m.completedSteps, step.id] }));
@@ -429,6 +449,19 @@ export class Fabrication {
     const log = await this.deps.sbx.policyLog().catch(() => ({ allowed: [], blocked: [] }));
     if (log.blocked.length > 0) this.project.journal({ kind: "networkBlocked", step: stepId, blocked: log.blocked.slice(0, 50) });
   }
+}
+
+/** Fusion refusée : le dépôt du jeu est en cause, refaire le travail de l'agent n'y changerait rien. */
+export class MergeError extends Error {
+  constructor(stepId: string, cause: Error) {
+    super(`L'étape « ${stepId} » a passé les contrôles mais sa fusion dans le dépôt du jeu a échoué :\n${cause.message}`);
+  }
+}
+
+/** Rapport pour l'adulte : la cause de l'arrêt d'abord, les rejets précédents ensuite. */
+function finalReport(cause: string, earlier: string[], unresolved: string[]): string {
+  const history = earlier.length > 0 ? ["Rejets précédents :", ...earlier] : [];
+  return [cause, ...history, ...unresolved].join("\n\n");
 }
 
 /** Échec après la fusion d'une étape : jamais rejoué automatiquement. */
