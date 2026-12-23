@@ -496,6 +496,8 @@
     $("quick").hidden = on;
     for (const el of [$("message"), $("send"), $("rejected-open"), ...document.querySelectorAll("#quick button")]) el.disabled = on;
     updateDraftButton();
+    // Les suggestions et l'aide changent la hauteur de la discussion : on recale le bas.
+    scrollChatToBottom();
   }
 
   /** Le bouton de sauvegarde n'est actif que si le serveur annonce la fiche complète et qu'aucune action n'est en cours. */
@@ -659,6 +661,7 @@
     snapshot.sheet = sheetFor(phase);
     renderSheet(phase);
     updateDraftButton();
+    scrollChatToBottom();
   }
 
   /* Une question posée pendant la fabrication se traite dans la discussion sur l'idée. */
