@@ -32,8 +32,10 @@ export type ProgressEvent =
   | { type: "clarification"; kidMessage: string }
   | { type: "gameClosed"; exitCode: number }
   | { type: "info"; kidMessage: string }
-  | { type: "specStep"; slug: string; step: SpecStep; attempt: number; kidMessage: string }
-  | { type: "specDone"; slug: string };
+  /* `index` : rang de l'étape dans la rédaction, pour qu'une page ne l'affiche pas deux fois. */
+  | { type: "specStep"; slug: string; step: SpecStep; attempt: number; index: number; kidMessage: string }
+  /* `kidMessage` : présent seulement si la rédaction a échoué. */
+  | { type: "specDone"; slug: string; kidMessage?: string };
 
 export class ProgressBus extends EventEmitter {
   emitProgress(event: ProgressEvent): void {

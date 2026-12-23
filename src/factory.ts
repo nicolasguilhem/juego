@@ -208,13 +208,16 @@ export class Factory {
     const building = project.readMeta().state.phase === "buildClarification";
     const { spec } = this.workshops(project, (step, attempt) => {
       const kidMessage = specStepMessage(step, attempt);
-      this.specProgress.set(slug, [...(this.specProgress.get(slug) ?? []), kidMessage]);
+      const steps = [...(this.specProgress.get(slug) ?? []), kidMessage];
+      this.specProgress.set(slug, steps);
       project.journal({ kind: "specStep", step, attempt });
-      this.bus.emitProgress({ type: "specStep", slug, step, attempt, kidMessage });
+      this.bus.emitProgress({ type: "specStep", slug, step, attempt, index: steps.length - 1, kidMessage });
     });
     let seed = fromRejected ? spec.rejectedDraft() : undefined;
     if (fromRejected && !seed) throw new Error("Aucun brouillon à corriger pour ce jeu.");
     return this.exclusiveTurn(slug, async () => {
+      // Une page qui n'a pas lancé la sauvegarde n'apprend son échec que par `specDone`.
+      let failure: string | undefined = DRAFT_FAILED_MESSAGE;
       try {
         const sheet = spec.files.readSheet(SPEC_SLOTS);
         if (!isComplete(sheet, SPEC_SLOTS)) {
@@ -238,7 +241,10 @@ export class Factory {
         }
         // Une incohérence fonctionnelle est levée avec l'enfant ; l'adulte qui relance le brouillon n'est pas l'enfant.
         const drafted = await spec.draft(undefined, seed, { askChild: !fromRejected });
-        if (!drafted.ok && drafted.clarifications) return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
+        if (!drafted.ok && drafted.clarifications) {
+          failure = undefined;
+          return { ...drafted, kidMessage: drafted.clarifications[0]!.question, clarification: true as const };
+        }
         if (!drafted.ok) return { ...drafted, kidMessage: DRAFT_FAILED_MESSAGE };
         if (building) {
           // Pas de nouvelle validation de la fiche : l'enfant vient de trancher lui-même. La spécification
@@ -248,13 +254,15 @@ export class Factory {
             project.journal({ kind: "kidCardFailed", error: error instanceof Error ? error.message : String(error) });
             return spec.readCard();
           });
+          failure = undefined;
           return { ok: true as const, card };
         }
         const card = await spec.kidCard();
         this.applyEvent(project, { type: "specReady" });
+        failure = undefined;
         return { ok: true as const, card };
       } finally {
-        if (this.specProgress.delete(slug)) this.bus.emitProgress({ type: "specDone", slug });
+        if (this.specProgress.delete(slug)) this.bus.emitProgress({ type: "specDone", slug, ...(failure ? { kidMessage: failure } : {}) });
       }
     });
   }

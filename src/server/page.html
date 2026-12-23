@@ -483,15 +483,33 @@
 
   /* Étape de la sauvegarde en cours : elle ne concerne que le jeu affiché. */
   function onSpecStep(e) {
+    specStepCount++;
     if (e.slug !== currentProject()?.slug || !snapshot || !isSpecChat(snapshot.meta.state.phase)) return;
-    snapshot.specProgress.push(e.kidMessage);
-    appendStep(e.kidMessage);
+    // L'instantané lu entre-temps contient peut-être déjà cette étape.
+    if (e.index >= snapshot.specProgress.length) {
+      snapshot.specProgress.push(e.kidMessage);
+      appendStep(e.kidMessage);
+    }
+    // Sauvegarde lancée ailleurs, ou dont la demande a échoué ici : on la suit.
+    if (!awaitingReply) { followingDraft = true; setAwaiting(true); }
     setLoader(e.kidMessage + "…");
     scrollChatToBottom();
   }
 
+  /* Fin de la sauvegarde : une page qui la suivait se libère et annonce un éventuel échec. */
+  function onSpecDone(e) {
+    specDoneCount++;
+    if (e.slug !== currentProject()?.slug) return;
+    if (snapshot) snapshot.specProgress = [];
+    if (!followingDraft) return;
+    followDraft([]);
+    if (e.kidMessage) showError(e.kidMessage, []);
+    refresh().catch(() => {});
+  }
+
   /* Sauvegarde lancée avant un rechargement de la page : on la suit jusqu'au bout. */
   let followingDraft = false;
+  let specDoneCount = 0, specStepCount = 0;
   function followDraft(steps) {
     if (steps.length > 0 && (followingDraft || !awaitingReply)) {
       followingDraft = true;
@@ -674,8 +692,14 @@
     updateHeader();
     renderGameParent();
     $("web-play").hidden = true;
-    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; renderSheet(); return; }
-    snapshot = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
+    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; followDraft([]); renderSheet(); return; }
+    // Une étape arrivée pendant la lecture rend l'instantané périmé : on le relit.
+    let fresh, seen;
+    do {
+      seen = specStepCount + specDoneCount;
+      fresh = await api(`/api/projets/${encodeURIComponent(project.slug)}`);
+    } while (seen !== specStepCount + specDoneCount);
+    snapshot = fresh;
     followDraft(snapshot.specProgress);
     loadFeed(project.slug).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
@@ -842,7 +866,7 @@
   }
   function onLiveEvent(e) {
     if (e.type === "specStep") return onSpecStep(e);
-    if (e.type === "specDone") { if (followingDraft) refresh().catch(() => {}); return; }
+    if (e.type === "specDone") return onSpecDone(e);
     feedMuted = true;
     try { onEvent(e, false); } finally { feedMuted = false; }
     scheduleFeedReload();

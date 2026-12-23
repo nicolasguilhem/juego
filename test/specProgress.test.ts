@@ -14,14 +14,15 @@ const GOOD = readFileSync(SPEC, "utf8").replace(/## 10\. Décisions ouvertes[\s\
 const ORACLE_OK = { examples: [{ id: "1", expectedInSpec: "4/0", recomputed: "4/0", matches: true }] };
 const CARD = { title: "Code", goal: "deviner", howToPlay: ["essaie"], win: "trouvé", lose: "raté", levels: ["Facile", "Normal"], examples: [{ question: "q ?", answer: "r" }, { question: "s ?", answer: "t" }] };
 
-async function setup(responses: unknown[]) {
+async function setup(responses: unknown[], refused?: string) {
   let index = 0;
   const factory = new Factory({ ...TEST_CONFIG, projectsDir: makeTempDir("etapes-") }, new NodeCommandRunner(), {
     env: { TEST_KEY: "k" },
     fetch: async (_url, init) => {
       // Le Gardien relit la spécification en plusieurs appels : sa réponse ne fait pas partie du script.
       const isGuardian = String(init.body).includes("Tu es le Gardien");
-      const content = JSON.stringify(isGuardian ? { decision: "accept" } : responses[Math.min(index++, responses.length - 1)]);
+      const decision = refused && String(init.body).includes(refused) ? "block" : "accept";
+      const content = JSON.stringify(isGuardian ? { decision } : responses[Math.min(index++, responses.length - 1)]);
       return new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200 });
     },
   });
@@ -70,11 +71,27 @@ test("sauvegarde de la fiche : une question à l'enfant est annoncée, un échec
   ]);
   await asked.factory.specDraft(asked.slug);
   assert.deepEqual(asked.steps(), ["write:1", "form:1", "examples:1", "rules:1", "question:1"]);
-  assert.equal(asked.events.at(-1)?.type, "specDone");
+  assert.deepEqual(asked.events.at(-1), { type: "specDone", slug: asked.slug }, "une question n'est pas un échec");
 
   const broken = await setup([{ pasDeMarkdown: true }]);
   await assert.rejects(broken.factory.specDraft(broken.slug));
   assert.deepEqual(broken.steps(), ["write:1"]);
-  assert.equal(broken.events.at(-1)?.type, "specDone");
+  const done = broken.events.at(-1);
+  assert.ok(done?.type === "specDone" && done.kidMessage, "l'échec est annoncé à une page qui suit la sauvegarde");
   assert.deepEqual(broken.factory.readSnapshot(broken.slug).specProgress, []);
+});
+
+test("sauvegarde de la fiche : aucune question annoncée si le Gardien les refuse toutes", async () => {
+  const refused = await setup([
+    { markdown: GOOD },
+    ORACLE_OK,
+    { compliant: false, issues: [{ issue: "Égalité non définie.", question: "Question refusée ?", answers: ["Oui", "Non"], slots: ["win"] }] },
+    { markdown: GOOD },
+    ORACLE_OK,
+    { compliant: true, issues: [] },
+    CARD,
+  ], "Question refusée");
+  assert.equal((await refused.factory.specDraft(refused.slug)).ok, true);
+  assert.ok(refused.steps().includes("rules:1"));
+  assert.ok(!refused.steps().some((s) => s.startsWith("question:")));
 });

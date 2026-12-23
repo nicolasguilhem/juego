@@ -467,10 +467,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
           );
           // Une remarque de fond sans question : un second appel demande la question à poser à l'enfant.
           const missing = conformity.issues.flatMap((i) => (typeof i === "string" ? [i] : valid.length > 0 && i.contradictsDecision ? [] : clarificationQuestion(i) === "" ? [i.issue] : []));
-          if (opts.askChild && missing.length > 0) {
-            step("question");
-            questions = [...questions, ...(await this.questionsForIssues(markdown, missing, valid))];
-          }
+          if (opts.askChild && missing.length > 0) questions = [...questions, ...(await this.questionsForIssues(markdown, missing, valid))];
         }
       }
       // Question déjà tranchée : elle n'est pas reposée, le Rédacteur reçoit la réponse connue.
@@ -507,8 +504,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
         return { ok: true, specification: markdown };
       }
       if (opts.askChild && rank >= 1 && rank <= 2 && questions.length > 0) {
-        step("question");
-        const asked = await this.askChild(markdown, issues, rank, questions);
+        const asked = await this.askChild(markdown, issues, rank, questions, { onAsk: () => step("question") });
         if (asked) return { ok: false, issues, kept: true, clarifications: asked };
       }
       feedback = issues.map((i) => (knownAnswers.has(i) ? `${i}\n${knownAnswers.get(i)}` : i)).join("\n");
@@ -677,7 +673,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
     issues: string[],
     rank: number,
     questions: Clarification[],
-    opts: { pauseIfUnavailable?: boolean } = {},
+    opts: { pauseIfUnavailable?: boolean; onAsk?: () => void } = {},
   ): Promise<Clarification[] | undefined> {
     const { project, guardian } = this.deps;
     const round = (this.readClarifications()?.round ?? 0) + 1;
@@ -693,6 +689,7 @@ Si une version précédente t'est fournie, corrige UNIQUEMENT les points signal�
       if (verdict.decision === "accept") items.push(q);
     }
     if (items.length === 0) return undefined;
+    opts.onAsk?.();
     const covered = new Set(items.map((i) => i.source));
     const otherIssues = issues.filter((i) => !covered.has(i));
     this.keepDraft({ markdown, issues, rank });
