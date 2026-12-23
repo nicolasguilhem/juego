@@ -689,7 +689,12 @@
     const box = $("proposals");
     box.innerHTML = "";
     if (proposals.length === 0) return;
-    const p = document.createElement("p"); p.textContent = "Voici ce que je te propose. Coche ce que tu veux :"; box.appendChild(p);
+    const leftover = proposals.some((prop) => prop.leftover);
+    const p = document.createElement("p");
+    p.textContent = leftover
+      ? "Avant de retester : il reste des idées de côté. On continue avec elles ? Coches-en 3 au maximum :"
+      : "Voici ce que je te propose. Coche 3 idées au maximum :";
+    box.appendChild(p);
     const choices = document.createElement("div"); choices.className = "choices";
     for (const prop of proposals) {
       const label = document.createElement("label");
@@ -697,10 +702,20 @@
       label.querySelector("span").textContent = prop.kidText;
       choices.appendChild(label);
     }
+    // Trois cases cochées : les autres se grisent jusqu'à ce qu'on en décoche une.
+    choices.addEventListener("change", () => {
+      const full = choices.querySelectorAll("input:checked").length >= 3;
+      for (const input of choices.querySelectorAll("input")) input.disabled = full && !input.checked;
+    });
     box.appendChild(choices);
     const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
     b.addEventListener("click", chooseProposals);
     box.appendChild(b);
+    if (leftover) {
+      const later = document.createElement("button"); later.type = "button"; later.className = "secondary"; later.textContent = "Non, je teste d'abord";
+      later.addEventListener("click", postponeProposals);
+      box.appendChild(later);
+    }
     const other = document.createElement("button"); other.type = "button"; other.className = "secondary"; other.textContent = "Raconter autre chose";
     other.addEventListener("click", () => { rephrasing = surveyOwner; $("survey-error").textContent = ""; renderSurveyState(); });
     box.appendChild(other);
@@ -757,10 +772,12 @@
   /* « Tester mon jeu » ouvre la version web, seulement quand elle correspond à la dernière version. */
   function renderPlay(info, phase) {
     const testable = ["playtest", "feedback", "done"].includes(phase);
-    const url = testable && !info.webOutdated ? info.webUrl : undefined;
+    // Les idées laissées de côté se proposent avant de retester.
+    const pendingIdeas = ["playtest", "feedback"].includes(phase) && info.proposals.some((p) => p.leftover);
+    const url = testable && !pendingIdeas && !info.webOutdated ? info.webUrl : undefined;
     $("play").hidden = !url;
     if (url) $("play").href = url; else $("play").removeAttribute("href");
-    $("play-note").hidden = !testable || Boolean(url);
+    $("play-note").hidden = !testable || pendingIdeas || Boolean(url);
     $("play-note").textContent = info.webBuilding ? "Je prépare ton jeu à tester…" : "Je ne peux pas ouvrir ton jeu pour le test. Appelle un adulte !";
   }
 
@@ -788,7 +805,9 @@
     loadFeed(project.slug, project.running).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderPlay(snapshot, phase);
-    $("now").textContent = phase !== "implementing" ? NOW[phase] ?? ""
+    // Ne pas inviter à tester tant que les idées laissées de côté attendent une réponse.
+    $("now").textContent = ["playtest", "feedback"].includes(phase) && snapshot.proposals.some((p) => p.leftover) ? "Ta nouvelle version est prête !"
+      : phase !== "implementing" ? NOW[phase] ?? ""
       : project.running ? making()
       : project.iteration > 1 ? "L'amélioration de ton jeu s'est arrêtée. Il faut la reprendre !"
       : NOW.implementing;
@@ -914,6 +933,12 @@
       message = result.kidMessage ?? (result.proposals.length ? later : later || "Je n'ai rien trouvé à changer. Raconte-moi autre chose !");
     } catch (e) { message = e.message; }
     await finishSurveyRequest(slug, message);
+  }
+
+  async function postponeProposals() {
+    try { await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/plus-tard`, {}); }
+    catch (e) { $("survey-error").textContent = e.message; }
+    await refresh();
   }
 
   function chooseProposals() {

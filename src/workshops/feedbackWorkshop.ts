@@ -44,10 +44,25 @@ export interface Proposal {
   kidText: string;
   change: string;
   styleUpdate?: { slot: string; value: string } | null;
+  /** Idée laissée de côté à l'amélioration précédente, à proposer avant de retester. */
+  leftover?: boolean;
 }
 
+export const MAX_CHOICES = 3;
+const TOO_MANY = `Coche au maximum ${MAX_CHOICES} idées : les autres attendront le tour suivant.`;
+
+const PAUSE = "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !";
+
 /** Montré à l'enfant quand ses idées n'ont pas pu être intégrées ; le détail reste dans le journal, pour l'adulte. */
-const APPLY_FAILED = "Je n'arrive pas à ajouter cette idée pour l'instant. Essaie d'en cocher moins, raconte-la autrement, ou demande à un adulte.";
+function applyFailedMessage(blocking: Proposal[], chosen: Proposal[]): string {
+  const names = blocking.map((p) => `« ${p.kidText} »`).join(", ");
+  if (blocking.length > 1) return `Je n'arrive pas à ajouter une de ces idées : ${names}. Décoches-en une et réessaie, ou demande à un adulte.`;
+  const advice = chosen.length > 1 ? "Décoche-la et réessaie" : "Raconte-la autrement";
+  return `Je n'arrive pas à ajouter cette idée pour l'instant : ${names}. ${advice}, ou demande à un adulte.`;
+}
+
+/** Corrections accordées au Rédacteur, comptées à part pour la forme et pour les exemples. */
+const RETRIES_PER_CHECK = 2;
 
 export type ApplyResult = { ok: true; changes: string[] } | { ok: false; kidMessage: string; issues: string[] };
 
@@ -78,7 +93,7 @@ export class FeedbackWorkshop {
           ideasForLater: [],
           kidMessage:
             verdict.decision === "unavailable"
-              ? "Je fais une petite pause, je reviens tout de suite. Réessaie dans un moment !"
+              ? PAUSE
               : (verdict.kidMessage ?? "Peux-tu le dire autrement ?"),
         };
       }
@@ -118,13 +133,31 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
         proposals.push({ id: `p${index + 1}`, ...p });
       }
     });
-    writeFileSync(this.proposalsPath(iteration), `${JSON.stringify(proposals, null, 2)}\n`);
+    this.writeProposals(proposals);
     return { proposals, ideasForLater };
   }
 
   readProposals(): Proposal[] {
     const path = this.proposalsPath(this.deps.project.readMeta().state.iteration);
     return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Proposal[]) : [];
+  }
+
+  private writeProposals(proposals: Proposal[]): void {
+    writeFileSync(this.proposalsPath(this.deps.project.readMeta().state.iteration), `${JSON.stringify(proposals, null, 2)}\n`);
+  }
+
+  /**
+   * Après le passage à l'itération suivante : quand l'enfant a coché le maximum,
+   * les idées restantes lui sont reproposées.
+   */
+  carryOver(previous: Proposal[], ids: string[]): void {
+    const rest = previous.filter((p) => !ids.includes(p.id));
+    if (previous.length - rest.length === MAX_CHOICES && rest.length > 0) this.writeProposals(rest.map((p) => ({ ...p, leftover: true })));
+  }
+
+  /** L'enfant préfère tester d'abord : les idées restent proposées, sans s'imposer. */
+  postpone(): void {
+    this.writeProposals(this.readProposals().map(({ leftover: _, ...p }) => p));
   }
 
   /**
@@ -136,17 +169,18 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
     const { project, llm } = this.deps;
     const chosen = this.readProposals().filter((p) => ids.includes(p.id));
     if (chosen.length === 0) return { ok: false, kidMessage: "Coche au moins une idée.", issues: ["Aucune proposition choisie."] };
+    if (chosen.length > MAX_CHOICES) return { ok: false, kidMessage: TOO_MANY, issues: [TOO_MANY] };
 
-    const rejected = (issues: string[]): ApplyResult => {
-      project.journal({ kind: "feedbackRejected", issues });
-      return { ok: false, kidMessage: APPLY_FAILED, issues };
+    const rejected = (issues: string[], blocking: Proposal[]): ApplyResult => {
+      project.journal({ kind: "feedbackRejected", issues, blocking: blocking.map((p) => p.id) });
+      return { ok: false, kidMessage: applyFailedMessage(blocking, chosen), issues };
     };
     // Écrite seulement quand tout a réussi : une règle refusée ne doit pas rester dans la spécification.
     let specification: string | undefined;
     const ruleChanges = chosen.filter((p) => p.kind === "rule");
     if (ruleChanges.length > 0) {
       const spec = readFileSync(project.specificationPath, "utf8");
-      const system = "Intègre ces changements dans la spécification en gardant ses sections. La spécification est purement fonctionnelle : aucun bloc de code, aucun chemin de fichier, aucun nom de type, de fonction ou de variable ; si la spécification actuelle en contient, réécris-les en français (règles, listes, tableaux). Mets à jour le tableau de cas de test et la machine à états si nécessaire. « Décisions ouvertes » reste « - Aucune ». Réponds en JSON : {\"markdown\": \"...\"}";
+      const system = "Intègre ces changements dans la spécification en gardant ses sections. La spécification est purement fonctionnelle : aucun bloc de code, aucun chemin de fichier, aucun nom de type, de fonction ou de variable ; si la spécification actuelle en contient, réécris-les en français (règles, listes, tableaux). Mets à jour le tableau de cas de test et la machine à états si nécessaire. Le tableau des transitions garde l'événement « quit » (retour au menu) : « quit » est le nom officiel de cet événement, pas un nom de code, ne le traduis jamais. Pour le reste, ne modifie que ce que les changements demandent et laisse les autres passages identiques, mot pour mot. « Décisions ouvertes » reste « - Aucune ». Réponds en JSON : {\"markdown\": \"...\"}";
       const schema = z.object({ markdown: z.string().min(200) });
       const base = [
         { role: "system" as const, content: system },
@@ -156,18 +190,30 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
       // Mêmes contrôles qu'à la première rédaction : la forme, puis le recalcul des exemples.
       const check = async (markdown: string) => {
         const lint = lintSpecification(markdown).map((i) => i.detail);
-        return lint.length > 0 ? lint : (await wrongExamples(llm, markdown)).map(exampleIssue);
+        if (lint.length > 0) return { kind: "form" as const, issues: lint };
+        return { kind: "examples" as const, issues: (await wrongExamples(llm, markdown)).map(exampleIssue) };
       };
-      let issues = await check(updated.markdown);
-      for (let retry = 0; retry < 2 && issues.length > 0; retry++) {
+      const retries = { form: 0, examples: 0 };
+      const reported = new Set<string>();
+      for (let attempt = 1; ; attempt++) {
+        const { kind, issues } = await check(updated.markdown);
+        if (issues.length === 0) break;
+        project.journal({ kind: "feedbackDraftRefused", attempt, check: kind, issues });
+        if (retries[kind] === RETRIES_PER_CHECK) {
+          // Gardée pour l'adulte : sans elle, la cause d'un refus ne se retrouve pas.
+          writeFileSync(join(project.feedbackDir, `specification-refusee-iteration-${project.readMeta().state.iteration}.md`), updated.markdown);
+          return rejected(issues, ruleChanges);
+        }
+        retries[kind]++;
+        const earlier = [...reported].filter((i) => !issues.includes(i));
+        const reminder = earlier.length > 0 ? `\nDéfauts signalés sur les versions précédentes, à ne pas réintroduire :\n${earlier.map((i) => `- ${i}`).join("\n")}` : "";
+        for (const issue of issues) reported.add(issue);
         updated = await llm.chatJson("specWriter", [
           ...base,
           { role: "assistant" as const, content: JSON.stringify({ markdown: updated.markdown }) },
-          { role: "user" as const, content: `Le contrôle automatique refuse cette version. Corrige tout et renvoie la spécification complète :\n${issues.map((i) => `- ${i}`).join("\n")}` },
+          { role: "user" as const, content: `Le contrôle automatique refuse cette version. Corrige tout et renvoie la spécification complète :\n${issues.map((i) => `- ${i}`).join("\n")}${reminder}` },
         ], schema);
-        issues = await check(updated.markdown);
       }
-      if (issues.length > 0) return rejected(issues);
       specification = updated.markdown;
     }
 
@@ -183,7 +229,12 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
       let applied = false;
       try {
         const drafted = await this.deps.design.draft(specification);
-        if (!drafted.ok) return rejected(drafted.issues);
+        if (!drafted.ok) {
+          if (!drafted.unavailable) return rejected(drafted.issues, visual);
+          // Panne passagère : aucune idée n'est en cause.
+          project.journal({ kind: "guardianStop", workshop: "retours", cause: drafted.issues.join(", ") });
+          return { ok: false, kidMessage: PAUSE, issues: drafted.issues };
+        }
         await this.deps.design.applyToSource();
         applied = true;
       } finally {

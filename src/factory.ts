@@ -351,15 +351,27 @@ export class Factory {
   /** Phase 6 : l'enfant coche les améliorations ; elles sont intégrées aux entrants puis fabriquées. */
   async feedbackChoose(slug: string, ids: string[], adultPresent: boolean) {
     const project = this.store.open(slug);
-    this.expectPhase(project, "feedback");
+    // Les idées laissées de côté se choisissent avant d'avoir retesté.
+    this.openFeedback(project);
     return this.exclusiveTurn(slug, async () => {
       project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
-      const applied = await this.workshops(project).feedback.applyChoices(ids);
+      const { feedback } = this.workshops(project);
+      const proposals = feedback.readProposals();
+      const applied = await feedback.applyChoices(ids);
       if (!applied.ok) return applied;
       this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
+      feedback.carryOver(proposals, ids);
       writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
       return applied;
     });
+  }
+
+  /** Phase 6 : l'enfant veut tester avant de continuer avec les idées laissées de côté. */
+  feedbackPostpone(slug: string): void {
+    const project = this.store.open(slug);
+    const { phase } = project.readMeta().state;
+    if (phase !== "playtest" && phase !== "feedback") this.expectPhase(project, "feedback");
+    this.workshopFilesOnly(project).feedback.postpone();
   }
 
   /** L'enfant déclare son jeu terminé. */
@@ -756,10 +768,10 @@ export class Factory {
     return checks;
   }
 
-  /** Propositions de l'Analyste pour l'itération courante (phase 6). */
+  /** Propositions de l'Analyste pour l'itération courante (phase 6), lisibles dès que la version est prête. */
   feedbackProposals(slug: string) {
     const project = this.store.open(slug);
-    this.expectPhase(project, "feedback");
+    if (project.readMeta().state.phase !== "playtest") this.expectPhase(project, "feedback");
     return this.workshops(project).feedback.readProposals();
   }
 
