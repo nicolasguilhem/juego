@@ -34,6 +34,8 @@ export type ProgressEvent =
   | { type: "info"; kidMessage: string }
   /* Fin d'une reconstruction web hors fabrication, réussie ou non : la page se met à jour. */
   | { type: "webBuilt"; slug: string }
+  /* Un emballage a avancé : la page relit son état. */
+  | { type: "export"; slug: string }
   /* `index` : rang de l'étape dans la rédaction, pour qu'une page ne l'affiche pas deux fois. */
   | { type: "specStep"; slug: string; step: SpecStep; attempt: number; index: number; kidMessage: string }
   /* `kidMessage` : présent seulement si la rédaction a échoué. */

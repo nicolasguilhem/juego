@@ -14,6 +14,10 @@ Sur l'hôte, juego :
 - ne construit le jeu qu'à partir du code vérifié et fusionné, après avoir interdit tout ce qui s'exécute pendant un build (dossier `hook/`, dossiers de plateforme modifiés, dépendances hors liste blanche) ;
 - interdit à `lib/` les bibliothèques `dart:io`, `dart:ffi` et `dart:isolate` : le jeu lancé sur l'hôte ne peut toucher ni aux fichiers ni au réseau.
 
+## Emballage des jeux
+
+Seul un adulte (session parent) valide un emballage et télécharge l'archive, qui ne contient que le jeu et son manuel. La construction se fait uniquement sur la machine : les sources du jeu ne sont envoyées à aucun service distant. Les APK sont signés avec la clé de débogage de la machine : ils servent à l'installation directe, pas à une boutique.
+
 ## Contrôles du code produit
 
 | Contrôle | Effet |

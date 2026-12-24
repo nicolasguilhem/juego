@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -154,12 +154,25 @@ export function startServer(
         if (parts[3] === "avancement") return json(res, 200, progressOf(need(), slug, running.has(slug), isParent(req)));
         if (gamesListening) need().ensureWeb(slug);
         const webError = isParent(req) ? need().webError(slug) : undefined;
-        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), task: running.get(slug), ...webInfo(slug, req), webError });
+        return json(res, 200, { ...need().readSnapshot(slug), running: running.has(slug), task: running.get(slug), ...webInfo(slug, req), webError, exportState: need().exportKidState(slug) });
       }
 
       if (req.method !== "POST") return send(res, 404, "Introuvable");
       if (req.headers["x-juego-token"] !== token) return send(res, 403, "Jeton invalide");
       const body = await readJson(req);
+
+      // Seule réponse binaire : l'archive d'un jeu emballé, réservée à la session parent.
+      if (parts[1] === "parent" && parts[2] === "projets" && parts[3] && parts.slice(4).join("/") === "export/telecharger") {
+        requireParent(req);
+        const { path, file } = need().exportDownload(parts[3], body.target);
+        res.writeHead(200, {
+          "Content-Type": file.endsWith(".zip") ? "application/zip" : "application/gzip",
+          "Content-Disposition": `attachment; filename="${file}"`,
+          "Content-Length": statSync(path).size,
+          "Cache-Control": "no-store",
+        });
+        return createReadStream(path).on("error", () => res.destroy()).pipe(res);
+      }
 
       if (parts[0] === "api" && parts[1] === "parent") {
         const result = await parentRoute(parts.slice(2), req, body);
@@ -178,6 +191,11 @@ export function startServer(
       if (parts[0] !== "api" || parts[1] !== "projets" || !parts[2]) return send(res, 404, "Introuvable");
       const slug = parts[2];
       const action = parts.slice(3).join("/");
+      // Une demande d'emballage ne touche pas au jeu : elle passe même pendant une autre tâche.
+      if (action === "emporter") {
+        need().requestExport(slug);
+        return json(res, 200, { ok: true });
+      }
       if (running.has(slug)) return json(res, 409, { error: "Juego travaille déjà sur ce jeu." });
       // Seule une session parent ouverte avec le code vaut « un adulte est là ».
       const adultPresent = body.adultPresent === true && isParent(req);
@@ -248,6 +266,7 @@ export function startServer(
       case "config/enregistrer": {
         if (running.size > 0) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
         // Ces constructions démarrent aussi toutes seules, sans fabrication en cours.
+        if (factory?.isExporting()) throw new HttpError(409, "Un jeu s'emballe : attends que ce soit fini.");
         if (factory?.isPreparingWeb()) throw new HttpError(409, "Une version web se prépare : attends qu'elle soit finie.");
         const config = saveConfig(body.config, configPath);
         useFactory(createFactory(config));
@@ -260,6 +279,14 @@ export function startServer(
     }
     if (parts[0] === "projets" && parts[1] && parts[2]) {
       const slug = parts[1];
+      if (parts[2] === "export") {
+        if (parts[3] === "valider") {
+          // La construction continue en arrière-plan ; son résultat se lit ensuite dans l'état.
+          void need().exportGame(slug, body.target).catch((error: Error) => console.log(`Emballage de ${slug} : ${error.message}`));
+          return { status: 202, body: { started: true } };
+        }
+        return { body: await need().exportOverview(slug) };
+      }
       if (running.has(slug)) throw new HttpError(409, "Juego travaille déjà sur ce jeu.");
       if (parts[2] === "reprendre") {
         need().resumeAfterAdult(slug);
@@ -276,6 +303,7 @@ export function startServer(
       if (parts[2] === "supprimer") {
         // La construction en cours écrirait dans le dossier supprimé.
         if (need().isPreparingWeb(slug)) throw new HttpError(409, "La version web se prépare : attends qu'elle soit finie.");
+        if (need().isExporting(slug)) throw new HttpError(409, "Ce jeu s'emballe : attends que ce soit fini.");
         need().store.remove(slug);
         return { body: { ok: true } };
       }

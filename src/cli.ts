@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultConfigPath, loadConfig } from "./config.ts";
 import { DEFAULT_ARCHITECTURE_PATH, Factory } from "./factory.ts";
+import { guideText } from "./pipeline/exportTargets.ts";
 import { NodeCommandRunner } from "./process/runner.ts";
 import type { ProgressEvent } from "./progress/events.ts";
 import { openBrowser } from "./server/openBrowser.ts";
@@ -23,6 +24,8 @@ const HELP = `Juego — commandes
                                            Envoie le sondage après une partie et affiche les propositions
   juego retours <projet> --choisir p1,p2 [--adulte]
                                            Valide les améliorations choisies (puis : juego fabriquer)
+  juego exporter <projet> --cible <linux|windows|macos|android>
+                                           Emballe le jeu pour le partager (adulte)
   juego reprendre <projet>                 Reprise après intervention d'un adulte
   juego interface [--port 4317] [--reseau] [--sans-navigateur]
                                            Lance l'application dans le navigateur (enfant et espace parent)
@@ -91,6 +94,7 @@ async function main(argv: string[]): Promise<number> {
       souhait: { type: "string" },
       bug: { type: "string" },
       choisir: { type: "string" },
+      cible: { type: "string" },
       adulte: { type: "boolean", default: false },
       port: { type: "string", default: "4317" },
       reseau: { type: "boolean", default: false },
@@ -208,6 +212,19 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       printProposals(factory.feedbackProposals(target));
+      return 0;
+    }
+    case "exporter": {
+      if (!target || !values.cible) throw new Error("Indique le projet et --cible (linux, windows, macos ou android).");
+      const result = await factory.exportGame(target, values.cible);
+      if (result.status !== "ready") {
+        const { message, advice, technical } = result.failure!;
+        console.log(`KO  ${message}\n    ${advice}`);
+        if (values.details && technical) console.log(technical);
+        return 2;
+      }
+      const { path, guide } = factory.exportDownload(target, values.cible);
+      console.log(`Archive : ${path}\n\n${guideText(guide)}`);
       return 0;
     }
     case "reprendre": {

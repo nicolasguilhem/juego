@@ -26,7 +26,7 @@ flowchart LR
   SA --> PROV[Fournisseur LLM]
 ```
 
-La pile technique est TypeScript sur Node.js 22, sans framework : `zod` pour la validation, `node:test` pour les tests, `tsx` pour l'exécution. L'interface est une page HTML servie localement.
+La pile technique est TypeScript sur Node.js 24, sans framework : `zod` pour la validation, `node:test` pour les tests, `tsx` pour l'exécution. L'interface est une page HTML servie localement.
 
 ## Couches du code
 
@@ -141,6 +141,7 @@ Une itération d'amélioration (après les retours de l'enfant) utilise un plan 
   retours/                     sondages, boîte à idées, changements choisis
   source/                      dépôt git du jeu Flutter (étiquettes par étape)
   builds/vN/<plateforme>/      exécutables construits
+  exports/                     demande, état des emballages et archives par version
   journal/evenements.jsonl     tout ce que juego a fait, horodaté
 ```
 

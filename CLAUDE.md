@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Projet
 
-Juego transforme l'idée d'un enfant de 10 à 12 ans en jeu Flutter 2D hors ligne, en six stations (idée, validation, style, validation, fabrication, test et amélioration). Stack : TypeScript strict sur Node.js 22, `zod` pour la validation, `tsx` pour l'exécution, `node:test` pour les tests. Pas de framework. Les textes destinés à l'enfant, la documentation et les messages sont en français ; les identifiants de code sont en anglais.
+Juego transforme l'idée d'un enfant de 10 à 12 ans en jeu Flutter 2D hors ligne, en six stations (idée, validation, style, validation, fabrication, test et amélioration). Stack : TypeScript strict sur Node.js 24, `zod` pour la validation, `tsx` pour l'exécution, `node:test` pour les tests. Pas de framework. Les textes destinés à l'enfant, la documentation et les messages sont en français ; les identifiants de code sont en anglais.
 
 ## Commandes
 
@@ -20,7 +20,7 @@ npm start                                                      # interface sur h
 ./scripts/sync-kit.sh                                          # après toute modification de template/flutter/pubspec.yaml, puis reconstruire le kit sbx
 ```
 
-Configuration utilisateur : `~/.juego/config.json` (modèle `config.example.json`). Chaque fournisseur LLM déclare dans la config le nom de la variable d'environnement qui porte sa clé (`apiKeyEnv`, ex. `JUEGO_CLE_PRINCIPAL`). Sous-commandes de la CLI : `diagnostic`, `installer`, `projets`, `creer`, `fabriquer`, `jouer`, `retours`, `reprendre`, `interface`.
+Configuration utilisateur : `~/.juego/config.json` (modèle `config.example.json`). Chaque fournisseur LLM déclare dans la config le nom de la variable d'environnement qui porte sa clé (`apiKeyEnv`, ex. `JUEGO_CLE_PRINCIPAL`). Sous-commandes de la CLI : `diagnostic`, `installer`, `projets`, `creer`, `fabriquer`, `jouer`, `retours`, `reprendre`, `exporter`, `interface`.
 
 ## Architecture
 
@@ -33,6 +33,8 @@ Configuration utilisateur : `~/.juego/config.json` (modèle `config.example.json
 **Phases et ateliers** : les phases 1 à 4 et 6 sont dans `src/workshops/` (entretiens, rédaction de spec, maquettes, retours). La phase 5 (fabrication) est dans `src/pipeline/`.
 
 **Phase 5, fabrication** : l'agent de code OpenCode (`src/agent/opencode.ts`) travaille dans une sandbox Docker (`sbx`, pilotée par `src/sandbox/`) en mode clone. L'orchestrateur récupère les commits dans une branche de quarantaine, puis enchaîne les contrôles statiques (`src/checks/`), le Gardien (`src/guardrails/`), la vérification dans une seconde sandbox sans LLM, la fusion en avance rapide, le verrouillage des fichiers et l'étiquette git. Une étape échouée est renvoyée à l'agent ; une étape `standard` passe en `frontier` après un échec ; après `maxAttemptsPerStep` échecs, le projet passe en `needsAdult`. Le plan suit la section 14 de l'architecture des jeux : l'étape 1 est fournie par le gabarit sans LLM, l'étape 2 est découpée en 2a (tests du noyau, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests).
+
+**Emballage** : `Factory.requestExport` (enfant) puis `Factory.exportGame` (adulte) construisent l'archive d'une version validée (`src/pipeline/exporter.ts`, sur la machine uniquement : les sources du jeu ne partent sur aucun service distant), sans transition d'état. Tests : `test/export.test.ts`.
 
 **Modèles** : trois niveaux, `light` (entretiens, carte d'identité), `standard` (spec, design, gardien), `frontier` (agent de code, contrôle de conformité). Chaque niveau pointe vers un couple fournisseur/modèle, et un rôle peut changer de niveau via `llm.roleOverrides`. Le client (`src/llm/`) est compatible API OpenAI.
 

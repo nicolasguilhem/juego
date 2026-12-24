@@ -6,6 +6,9 @@ import { type FactoryEvent, transition } from "./domain/factoryState.ts";
 import { Guardian } from "./guardrails/guardian.ts";
 import { Budget, type FetchLike, LlmClient } from "./llm/client.ts";
 import { HostBuilder, GameLauncher, WebBuilder, type WebBuildResult, webBuildDir } from "./pipeline/builder.ts";
+import { ExportError, type ExportFailure } from "./pipeline/exportError.ts";
+import { EXPORT_TARGETS, type ExportTarget, type InstallGuide, TARGET_LABELS, installGuide, isExportTarget } from "./pipeline/exportTargets.ts";
+import { type BuildMethod, type ExportRecord, type ExportState, Exporter, archivePath, readExportState, writeExportState } from "./pipeline/exporter.ts";
 import { Fabrication, GuardianUnavailableError } from "./pipeline/fabrication.ts";
 import { PointLedger } from "./pipeline/ledger.ts";
 import { type PlanStep, deltaPlan, initialPlan, webFixStep } from "./pipeline/plan.ts";
@@ -16,7 +19,7 @@ import { RecordingRunner } from "./process/recordingRunner.ts";
 import type { CommandRunner } from "./process/runner.ts";
 import { ProgressBus, type SpecStep, specStepMessage } from "./progress/events.ts";
 import { Sbx } from "./sandbox/sbx.ts";
-import { type Project, type ProjectMeta, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
+import { type Project, type HostPlatform, type ProjectMeta, ProjectStore, detectHostPlatform } from "./storage/projectStore.ts";
 import { ProjectInitializer, TEMPLATE_DIR } from "./template/initializer.ts";
 import { DESIGN_FINISH_LABEL, SPEC_FINISH_LABEL, type Sheet, type SlotDefinition, isComplete, missingSlots } from "./workshops/common.ts";
 import { DESIGN_REJECTION_REASONS, DESIGN_SLOTS, DesignWorkshop, displayDesignValue } from "./workshops/designWorkshop.ts";
@@ -46,6 +49,8 @@ export interface FactoryOptions {
   bus?: ProgressBus;
   /** Dossier que la sandbox ne peut pas recréer (par défaut `/root`) ; remplaçable pour les tests. */
   rootHome?: string;
+  /** Système de la machine qui emballe ; remplaçable pour les tests. */
+  exportHost?: HostPlatform;
 }
 
 /** Message d'erreur listant les cases qu'il reste à finir. */
@@ -63,6 +68,13 @@ const MAX_WEB_REPAIRS = 2;
 /** Un tour d'entretien (ou une rédaction) est déjà en cours pour ce projet. */
 export class BusyError extends Error {}
 
+export interface ExportOverview {
+  /** L'enfant attend qu'un adulte valide. */
+  requested: boolean;
+  running: boolean;
+  targets: Array<{ target: ExportTarget; label: string; method: BuildMethod; record?: ExportRecord; guide?: InstallGuide }>;
+}
+
 /** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
   private readonly interviewing = new Set<string>();
@@ -74,6 +86,9 @@ export class Factory {
   private webQueue: Promise<unknown> = Promise.resolve();
   /** Versions dont la reconstruction web a déjà été tentée par `ensureWeb`. */
   private readonly webAttempts = new Set<string>();
+  /** Jeux en cours d'emballage, et file unique de ces constructions. */
+  private readonly exporting = new Set<string>();
+  private exportQueue: Promise<unknown> = Promise.resolve();
   /** Étapes déjà franchies par la rédaction en cours, par projet : une page rechargée les retrouve. */
   private readonly specProgress = new Map<string, string[]>();
   readonly store: ProjectStore;
@@ -617,6 +632,138 @@ export class Factory {
     return found && { ...found, latest: found.iteration === project.readMeta().builds.at(-1)?.iteration };
   }
 
+  /** Demande de l'enfant : un adulte devra choisir la cible et valider. */
+  requestExport(slug: string): void {
+    const project = this.store.open(slug);
+    const { iteration } = this.validatedBuild(project);
+    writeExportState(project, { ...readExportState(project), request: { iteration, at: new Date().toISOString() } });
+    project.journal({ kind: "export", step: "demande", iteration });
+    this.bus.emitProgress({ type: "export", slug });
+  }
+
+  /** Ce que l'enfant voit de l'emballage : jamais de raison technique. */
+  exportKidState(slug: string): "none" | "requested" | "preparing" | "failed" | "ready" {
+    const project = this.store.open(slug);
+    const { request } = readExportState(project);
+    if (this.isExporting(slug)) return "preparing";
+    const records = Object.values(this.exportState(project).targets);
+    if (request) return records.some((r) => r.status === "failed" && r.at >= request.at) ? "failed" : "requested";
+    const iteration = project.readMeta().builds.at(-1)?.iteration;
+    return records.some((r) => r.status === "ready" && r.iteration === iteration) ? "ready" : "none";
+  }
+
+  /** Espace parent : les quatre cibles, leur façon d'être construites et leur dernier emballage. */
+  async exportOverview(slug: string): Promise<ExportOverview> {
+    const project = this.store.open(slug);
+    const meta = project.readMeta();
+    const state = this.exportState(project);
+    const exporter = this.exporter();
+    const targets = await Promise.all(
+      EXPORT_TARGETS.map(async (target) => {
+        const record = state.targets[target];
+        return {
+          target,
+          label: TARGET_LABELS[target],
+          method: await exporter.method(target),
+          record,
+          guide: record?.status === "ready" ? installGuide(target, meta) : undefined,
+        };
+      }),
+    );
+    return { requested: Boolean(state.request), running: this.isExporting(slug), targets };
+  }
+
+  isExporting(slug?: string): boolean {
+    return slug === undefined ? this.exporting.size > 0 : this.exporting.has(slug);
+  }
+
+  /**
+   * Validation par un adulte : prépare l'archive de la version validée. Les
+   * refus immédiats lèvent une erreur ; un échec de construction est consigné
+   * dans l'état rendu. Les constructions passent l'une après l'autre.
+   */
+  exportGame(slug: string, target: unknown): Promise<ExportRecord> {
+    if (!isExportTarget(target)) throw new Error("Cible inconnue : choisis linux, windows, macos ou android.");
+    const project = this.store.open(slug);
+    const build = this.validatedBuild(project);
+    if (this.isExporting(slug)) throw new BusyError("Ce jeu est déjà en cours d'emballage.");
+    const running: ExportRecord = { status: "running", iteration: build.iteration, at: new Date().toISOString() };
+    const save = (record: ExportRecord, keepRequest: boolean) => {
+      const state = readExportState(project);
+      writeExportState(project, { request: keepRequest ? state.request : undefined, targets: { ...state.targets, [target]: record } });
+    };
+    const log = (step: string, extra: Record<string, unknown> = {}) => {
+      project.journal({ kind: "export", step, target, iteration: build.iteration, ...extra });
+      this.bus.emitProgress({ type: "export", slug });
+    };
+    this.exporting.add(slug);
+    save(running, true);
+    log("validation");
+    const task = this.exportQueue.then(async (): Promise<ExportRecord> => {
+      try {
+        const file = await this.exporter().build(project, target, build.iteration, build.commit, (step, extra) => log(step, extra));
+        const record: ExportRecord = { ...running, status: "ready", at: new Date().toISOString(), file };
+        save(record, false);
+        log("reussite", { file });
+        return record;
+      } catch (error) {
+        const record: ExportRecord = { ...running, status: "failed", at: new Date().toISOString(), failure: this.failureOf(error) };
+        save(record, true);
+        log("echec", { reason: record.failure!.message, failure: record.failure!.kind, technical: record.failure!.technical });
+        return record;
+      } finally {
+        this.exporting.delete(slug);
+        this.bus.emitProgress({ type: "export", slug });
+      }
+    });
+    this.exportQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  /** Archive prête à télécharger ; le téléchargement est journalisé. */
+  exportDownload(slug: string, target: unknown): { path: string; file: string; guide: InstallGuide } {
+    if (!isExportTarget(target)) throw new Error("Cible inconnue.");
+    const project = this.store.open(slug);
+    const record = readExportState(project).targets[target];
+    const path = record?.status === "ready" && record.file ? archivePath(project, record.iteration, record.file) : undefined;
+    if (!path || !existsSync(path)) throw new Error("Aucune archive prête pour cette cible.");
+    project.journal({ kind: "export", step: "telechargement", target, iteration: record!.iteration });
+    return { path, file: record!.file!, guide: installGuide(target, project.readMeta()) };
+  }
+
+  /** Seule une version jouée et validée (phases de test) peut être emballée. */
+  private validatedBuild(project: Project): { iteration: number; commit: string } {
+    const meta = project.readMeta();
+    const last = meta.builds.at(-1);
+    if (!last || !["playtest", "feedback"].includes(meta.state.phase)) throw new Error("Le jeu n'est pas prêt à être emporté.");
+    return last;
+  }
+
+  /** Un emballage resté « en cours » après un arrêt de juego est présenté comme interrompu. */
+  private exportState(project: Project): ExportState {
+    const state = readExportState(project);
+    if (this.isExporting(project.readMeta().slug)) return state;
+    for (const record of Object.values(state.targets)) {
+      if (record.status !== "running") continue;
+      record.status = "failed";
+      record.failure = { kind: "unknown", message: "La préparation a été interrompue : juego a été arrêté.", advice: "Relance la préparation.", technical: "" };
+    }
+    return state;
+  }
+
+  private exporter(): Exporter {
+    return new Exporter(this.runner, {
+      flutterCommand: this.config.flutter.command,
+      host: this.options.exportHost ?? detectHostPlatform(),
+      env: this.env,
+    });
+  }
+
+  private failureOf(error: unknown): ExportFailure {
+    if (error instanceof ExportError) return { kind: error.kind, message: error.message, advice: error.advice, technical: error.technical };
+    return { kind: "unknown", message: "La préparation a échoué.", advice: "Regarde le détail technique puis relance.", technical: (error as Error).message };
+  }
+
   /** Lance la dernière version construite ; à la fermeture, juego passe au sondage. */
   async play(slug: string): Promise<{ exitCode: number; crashed: boolean }> {
     const project = this.store.open(slug);
@@ -689,7 +836,7 @@ export class Factory {
   async doctor(): Promise<DoctorCheck[]> {
     const checks: DoctorCheck[] = [];
     const major = Number(process.versions.node.split(".")[0]);
-    checks.push({ id: "node", ok: major >= 22, message: `Node.js ${process.versions.node}` });
+    checks.push({ id: "node", ok: major >= 24, message: `Node.js ${process.versions.node}` });
     checks.push(await this.commandCheck("git", "git", ["--version"]));
     checks.push(await this.commandCheck("flutter", this.config.flutter.command, ["--version"]));
     try {

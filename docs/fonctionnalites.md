@@ -45,6 +45,21 @@ Voir [l'architecture](architecture.md#flux-de-fabrication-phase-5). Côté enfan
 
 Dès que le jeu est prêt, le sondage est affiché. « Jouer à mon jeu » ouvre sa version web dans un nouvel onglet ; les tests ne se font que sur cette version. Si sa construction échoue sur le code du jeu pendant la fabrication, l'agent reçoit l'erreur et corrige (deux fois au plus) avant d'appeler un adulte ; pour un jeu déjà prêt, un adulte voit la cause et relance la préparation depuis l'écran du jeu en mode parental. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (gardées de côté dans `entrants/idees-plus-tard.md`). Les autres s'ajoutent à « Ma boîte à idées », qui remplace la fiche du jeu à droite et reste visible. L'enfant y coche jusqu'à 3 idées, ou en supprime avec la corbeille ; les idées cochées sont intégrées à la spécification et au design versionnés, puis une itération de fabrication démarre seule, et son avancement reste affiché à la station « Je teste et j'améliore ». Le parcours n'a pas de fin : un jeu reste toujours améliorable. Dans « Mes jeux », la carte d'un jeu qui a une version web propose « Jouer », qui ouvre la dernière version web disponible, même pendant une amélioration ; si elle est plus ancienne que le jeu, la carte indique laquelle s'ouvre. Les versions web se construisent une à la fois, tous jeux confondus.
 
+## Emporter mon jeu
+
+Sur un jeu prêt à tester, l'enfant touche « Emporter mon jeu » : c'est une demande. En mode parental, l'adulte choisit la cible (Linux, Windows, macOS ou Android) et valide. La version validée est alors construite et rangée dans une archive (`tar.gz` pour Linux, `zip` sinon) qui contient seulement le jeu et un manuel `INSTALLATION.txt`. Après le téléchargement, la page affiche la même marche à suivre. Le jeu reste améliorable ; aucune phase ne change. L'archive peut être partagée avec des amis.
+
+| Cible | Construction |
+|---|---|
+| Système de l'ordinateur de juego | Sur place |
+| Android | Sur place, avec le SDK Android |
+| Windows depuis WSL2 | Sur place, avec Flutter et Visual Studio installés côté Windows |
+| Autres | Indisponible : il faut lancer juego sur ce système |
+
+Tout est construit sur la machine : les sources du jeu ne sont envoyées à aucun service distant.
+
+En cas d'échec, l'adulte voit la raison (outil absent, configuration, réseau, code du jeu), quoi faire et le détail technique ; l'enfant voit seulement « Appelle un adulte ». Chaque étape est un événement `export` du journal.
+
 ## Ligne de commande
 
 | Commande | Usage |
@@ -57,6 +72,7 @@ Dès que le jeu est prêt, le sondage est affiché. « Jouer à mon jeu » ouvre
 | `juego jouer <projet>` | Lance la dernière version |
 | `juego retours <projet> --smiley 1-5 [--aime … --agace … --souhait … --bug …]` | Phase 6 : envoie le sondage après une partie et affiche la boîte à idées (`juego retours <projet>` seul la relit) |
 | `juego retours <projet> --choisir p1,p2 [--adulte]` | Valide les améliorations choisies ; relancer ensuite `juego fabriquer` (itération suivante) |
+| `juego exporter <projet> --cible linux\|windows\|macos\|android` | Emballe la version validée (réservé à l'adulte) ; `--details` montre le détail d'un échec |
 | `juego reprendre <projet>` | Reprise après intervention d'un adulte |
 | `juego interface [--port 4317] [--sans-navigateur]` | Application dans le navigateur (enfant et espace parent) ; démarre même sans configuration |
 
