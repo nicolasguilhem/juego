@@ -47,7 +47,7 @@ async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: 
   const bus = new ProgressBus();
   const events: ProgressEvent[] = [];
   bus.onProgress((e) => events.push(e));
-  const config = { ...TEST_CONFIG, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1, maxInfraRetries: 2, infraRetryDelayMs: 1000 } };
+  const config = { ...TEST_CONFIG, pipeline: { maxAttemptsPerStep: 3, escalateAfter: 1, maxInfraRetries: 2, infraRetryDelayMs: 1000, maxCoverageAttempts: 2 } };
   const reviews: string[] = [];
   const sleeps: number[] = [];
   const fabrication = new Fabrication(project, {
@@ -148,8 +148,73 @@ test("dépendance ajoutée, texte refusé par le Gardien, couverture insuffisant
   assert.match(feedbacks[0]!, /lockedFileModified] pubspec/);
   assert.match(feedbacks[1]!, /Gardien/);
   assert.match(feedbacks[2]!, /Couverture/);
+  const incomplete = project.readJournal().filter((e) => e.kind === "coverageIncomplete");
+  assert.equal(incomplete.length, 2, "deux compléments avant de compter l'échec");
+  assert.equal(call, 5);
   assert.ok(events.some((e) => e.type === "needsAdult"));
   assert.equal(project.readMeta().completedSteps.includes("2b-noyau"), false);
+});
+
+const PARTIAL_LCOV = "SF:lib/core/feedback.dart\nDA:1,1\nDA:2,0\nend_of_record";
+
+test("couverture incomplète : l'essai suivant ajoute les tests sans refaire le travail", async () => {
+  let call = 0;
+  const prompts: string[] = [];
+  const kept: string[] = [];
+  const { project, fabrication, events } = await setup({
+    agent: ({ dir, prompt }) => {
+      prompts.push(prompt);
+      if (++call === 1) return void write(dir, "lib/core/feedback.dart", "int f() => 1;\n");
+      kept.push(readFileSync(join(dir, "lib/core/feedback.dart"), "utf8"));
+      write(dir, `test/core/complement_${call}_test.dart`, "void main() {}\n");
+    },
+    // Le premier complément casse un test : il n'est pas gardé.
+    verify: () => verifyOutput({ lcov: call < 3 ? PARTIAL_LCOV : FULL_LCOV, test: call === 2 ? 1 : 0 }),
+  });
+  const outcome = await fabrication.runStep(STEP_CORE);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.deepEqual(kept, ["int f() => 1;\n", "int f() => 1;\n"]);
+  assert.match(prompts[1]!, /DÉJÀ dans le dépôt[\s\S]*lignes 2/);
+  assert.match(prompts[2]!, /lignes 2[\s\S]*Des tests échouent/);
+  assert.equal(existsSync(join(project.sourceDir, "test/core/complement_2_test.dart")), false);
+  assert.ok(existsSync(join(project.sourceDir, "test/core/complement_3_test.dart")));
+  assert.equal(project.readJournal().filter((e) => e.kind === "attemptRejected").length, 0);
+  assert.deepEqual(project.readJournal().filter((e) => e.kind === "agentRun").map((e) => e.tier), ["standard", "standard", "standard"]);
+  assert.ok(events.some((e) => e.type === "checkResult" && e.kidMessage === "Il manque quelques vérifications, je les ajoute"));
+  const git = new Git(new NodeCommandRunner(), project.sourceDir);
+  assert.equal((await git.git(["branch", "--list", "couverture/*"])).trim(), "");
+});
+
+test("couverture jamais complétée : un échec tous les trois essais, puis adulte", async () => {
+  let call = 0;
+  const kept: boolean[] = [];
+  const { project, fabrication } = await setup({
+    agent: ({ dir }) => {
+      kept.push(existsSync(join(dir, "lib/core/feedback.dart")));
+      write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+    },
+    verify: () => verifyOutput({ lcov: PARTIAL_LCOV }),
+  });
+  const outcome = await fabrication.runStep(STEP_CORE);
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.attempts, 9);
+  assert.deepEqual(kept, [false, true, true, false, true, true, false, true, true]);
+  assert.equal(project.readJournal().filter((e) => e.kind === "attemptRejected").length, 3);
+});
+
+test("couverture insuffisante avec un autre échec : refus normal, rien n'est gardé", async () => {
+  const kept: boolean[] = [];
+  let call = 0;
+  const { project, fabrication } = await setup({
+    agent: ({ dir }) => {
+      kept.push(existsSync(join(dir, "lib/core/feedback.dart")));
+      write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+    },
+    verify: () => verifyOutput({ lcov: PARTIAL_LCOV, analyze: 1 }),
+  });
+  assert.equal((await fabrication.runStep(STEP_CORE)).ok, false);
+  assert.deepEqual(kept, [false, false, false]);
+  assert.equal(project.readJournal().some((e) => e.kind === "coverageIncomplete"), false);
 });
 
 test("aucun hook git ne s'exécute sur l'hôte", async () => {

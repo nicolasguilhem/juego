@@ -77,5 +77,6 @@ export const CHECK_MESSAGES = {
   guardian: "Je relis tous les textes du jeu",
   verify: "Je teste le jeu dans un atelier tout propre",
   rejected: "Ce n'est pas encore parfait, je recommence",
+  coverage: "Il manque quelques vérifications, je les ajoute",
   passed: "Cette étape est réussie !",
 } as const;

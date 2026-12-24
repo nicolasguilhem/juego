@@ -110,6 +110,10 @@ sequenceDiagram
 
 Le plan suit la section 14 de l'architecture des jeux. L'étape 1 est réalisée sans LLM par le gabarit ; l'étape 2 est découpée en 2a (tests du noyau écrits à partir des exemples, relus puis verrouillés) et 2b (implémentation qui doit faire passer ces tests sans les toucher). Les étapes 3 à 8 suivent. En cas de refus, le retour des contrôles est renvoyé à l'agent ; une étape de niveau `standard` passe au `frontier` après un échec ; après `maxAttemptsPerStep` échecs, juego passe en `needsAdult`.
 
+### Couverture incomplète
+
+Quand seule la couverture de `lib/core` échoue (paquets, analyse, tests, contrôles statiques et Gardien réussis), le travail est gardé dans la branche `couverture/<étape>`. L'essai suivant repart de lui avec la liste des lignes à couvrir, pour ajouter les tests manquants sans réimplémenter l'étape ; il garde le niveau de modèle de l'étape. Ces compléments, limités à `maxCoverageAttempts` (2 par défaut, 0 pour les désactiver), ne consomment pas `maxAttemptsPerStep`. Un complément refusé pour une autre raison compte dans la limite et n'est pas gardé. Limite atteinte, un échec est compté, la branche est supprimée et l'essai suivant repart de `main`. La branche ne survit pas à l'étape : après un arrêt et une reprise, l'étape repart de `main`.
+
 ### Correction point par point des étapes relues
 
 Pour les étapes dont les tests sont relus (2a et tests d'une itération) :

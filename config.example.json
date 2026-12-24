@@ -27,5 +27,5 @@
     "verifyTimeoutMs": 1200000
   },
   "flutter": { "command": "flutter" },
-  "pipeline": { "maxAttemptsPerStep": 4, "escalateAfter": 1 }
+  "pipeline": { "maxAttemptsPerStep": 4, "escalateAfter": 1, "maxCoverageAttempts": 2 }
 }

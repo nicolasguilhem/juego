@@ -12,6 +12,8 @@ export interface VerifyResult {
   analyzeOk: boolean;
   testsOk: boolean;
   coverage?: CoverageVerdict;
+  /** Tout le reste a réussi : le travail est bon, il ne manque que des tests. */
+  coverageOnly?: boolean;
   /** Raisons d'échec, renvoyées telles quelles à l'agent pour la tentative suivante. */
   failures: string[];
   analyzeLog: string;
@@ -84,6 +86,7 @@ export function evaluate(parsed: ReturnType<typeof parseVerifyOutput>, criteria:
     analyzeOk,
     testsOk,
     coverage,
+    coverageOnly: pubOk && analyzeOk && testsOk && coverage?.ok === false,
     failures,
     analyzeLog: parsed.analyzeLog,
     testLog: parsed.testLog,
