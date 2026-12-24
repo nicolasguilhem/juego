@@ -51,7 +51,7 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 
 ## Encore ouvert
 
-- Emballage : Android et Linux construits sur une vraie machine (WSL2), mais non essayés sur un appareil ; Windows (via WSL2 ou GitHub) et macOS ne sont couverts que par des tests simulés.
+- Emballage : Android et Linux construits sur une vraie machine (WSL2), mais non essayés sur un appareil ; Windows (via WSL2) et macOS ne sont couverts que par des tests simulés. Les systèmes que la machine ne sait pas construire sont indisponibles : la construction par GitHub Actions est écartée pour le moment, pour que les sources restent sur la machine.
 - Qualité des entretiens selon les modèles choisis (phases 1 à 4, non exercées ici : `creer` part de la spécification de référence) : les prompts sont dans `src/workshops/` et méritent d'être ajustés avec de vrais enfants.
 - Le recalcul des exemples par un second rôle réduit les erreurs, sans les éliminer : la validation des exemples par l'enfant à la porte 1 reste importante.
 - Le code parent protège contre un enfant curieux, pas contre un adulte malveillant sur la même machine : il n'y a pas de récupération en cas d'oubli (supprimer `~/.juego/parent.json` le réinitialise, avec accès au disque).

@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { inflateRawSync } from "node:zlib";
 import type { FactoryConfig } from "../src/config.ts";
 import { Factory, type FactoryOptions } from "../src/factory.ts";
-import { type ExportTarget, guideText, installGuide } from "../src/pipeline/exportTargets.ts";
+import { type ExportTarget, guideText } from "../src/pipeline/exportTargets.ts";
 import { type CommandRunner, NodeCommandRunner, type RunOptions, type RunResult } from "../src/process/runner.ts";
 import { ParentAuth } from "../src/server/parentAuth.ts";
 import { startServer } from "../src/server/server.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
 import { makeTempDir } from "./helpers/tmp.ts";
 
-const TOKEN = "gho_jeton_secret";
 const result = (exitCode = 0, stdout = "", stderr = ""): RunResult => ({ exitCode, stdout, stderr, stdoutBuffer: Buffer.from(stdout), timedOut: false });
 const put = (path: string, content: string) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -23,13 +23,12 @@ interface Fake {
   calls: Array<{ command: string; args: string[]; env?: RunOptions["env"] }>;
   buildError?: string;
   missing?: string;
-  privateRepo: boolean;
-  conclusion: string;
-  workflow?: string;
-  pushedManual?: string;
+  /** Dossier `%LOCALAPPDATA%` d'un Windows simulé ; absent, WSL n'a pas de Flutter côté Windows. */
+  windowsAppData?: string;
+  packed?: string[];
 }
 
-/** Flutter, gh et les envois git sont simulés ; le reste (git, tar) est réel. */
+/** Flutter est simulé ; le reste (git, tar) est réel. */
 function fakeRunner(fake: Fake): CommandRunner {
   const real = new NodeCommandRunner();
   return {
@@ -37,6 +36,26 @@ function fakeRunner(fake: Fake): CommandRunner {
       fake.calls.push({ command, args, env: options?.env });
       if (command === fake.missing) throw new Error(`spawn ${command} ENOENT`);
       const cwd = options?.cwd ?? "";
+      if (command === "cmd.exe") {
+        if (args.includes("where")) return result();
+        if (args.includes("echo")) {
+          // Sans /u, cmd.exe répond dans la page de code de la console.
+          const stdoutBuffer = Buffer.from("C:\\Users\\Jérôme\\AppData\\Local\r\n", args.includes("/u") ? "utf16le" : "latin1");
+          return { ...result(), stdoutBuffer, stdout: stdoutBuffer.toString("utf8") };
+        }
+        if (args.includes("build")) put(join(cwd, "build", "windows", "x64", "runner", "Release", "l_ile.exe"), "exe");
+        return result();
+      }
+      if (command === "wslpath") {
+        assert.equal(args[1], "C:\\Users\\Jérôme\\AppData\\Local");
+        return result(0, `${fake.windowsAppData}\n`);
+      }
+      if (command === "ditto") {
+        const folder = args.at(-2)!;
+        fake.packed = readdirSync(join(folder, "jeu")).sort();
+        writeFileSync(args.at(-1)!, "ZIP");
+        return result();
+      }
       if (command === "flutter") {
         if (args[0] === "--version") return result(0, JSON.stringify({ frameworkVersion: "3.50.3" }));
         if (args[0] === "create" && args[2] === "android") put(join(cwd, "android", "app", "src", "main", "AndroidManifest.xml"), '<application android:label="x">');
@@ -45,24 +64,12 @@ function fakeRunner(fake: Fake): CommandRunner {
         if (args[1] === "apk") {
           assert.match(readFileSync(join(cwd, "android", "app", "src", "main", "AndroidManifest.xml"), "utf8"), /android:label="L’île"/);
           put(join(cwd, "build", "app", "outputs", "flutter-apk", "app-release.apk"), "APK");
+        } else if (args[1] === "macos") {
+          const release = join(cwd, "build", "macos", "Build", "Products", "Release");
+          put(join(release, "l_ile.app", "Contents", "MacOS", "l_ile"), "binaire");
+          put(join(release, "l_ile.app.dSYM", "Contents", "Info.plist"), "débogage");
+          put(join(release, "FlutterMacOS.framework", "FlutterMacOS"), "cadre");
         } else put(join(cwd, "build", "linux", "x64", "release", "bundle", "l_ile"), "binaire");
-        return result();
-      }
-      if (command === "gh") {
-        if (args[0] === "repo") return result(0, JSON.stringify({ isPrivate: fake.privateRepo }));
-        if (args[1] === "list") return result(0, JSON.stringify([{ databaseId: 7, status: "completed", conclusion: fake.conclusion }]));
-        if (args[1] === "view") return result(0, `lib/core/regles.dart:3:5: Error: oups ${TOKEN}`);
-        if (args[1] === "download") {
-          const workflow = fake.workflow!;
-          put(join(args[args.indexOf("--dir") + 1]!, /path: out\/(\S+)/.exec(workflow)![1]!), "ARCHIVE DISTANTE");
-        }
-        return result();
-      }
-      if (command === "git" && args.includes("push")) {
-        if (!args.includes("--delete")) {
-          fake.workflow = readFileSync(join(cwd, ".github", "workflows", "juego-export.yml"), "utf8");
-          fake.pushedManual = readFileSync(join(cwd, "INSTALLATION.txt"), "utf8");
-        }
         return result();
       }
       return real.run(command, args, options);
@@ -70,14 +77,13 @@ function fakeRunner(fake: Fake): CommandRunner {
   };
 }
 
-async function setup(options: { github?: boolean; factory?: FactoryOptions } = {}) {
-  const fake: Fake = { calls: [], privateRepo: true, conclusion: "success" };
+async function setup(options: { factory?: FactoryOptions } = {}) {
+  const fake: Fake = { calls: [] };
   const config: FactoryConfig = {
     ...TEST_CONFIG,
     projectsDir: makeTempDir("export-"),
-    export: { github: options.github ? { repo: "moi/jeux", tokenEnv: "GH_JEU" } : { repo: "", tokenEnv: "" } },
   };
-  const factory = new Factory(config, fakeRunner(fake), { env: { TEST_KEY: "k", GH_JEU: TOKEN }, exportHost: "linux", exportPollMs: 1, ...options.factory });
+  const factory = new Factory(config, fakeRunner(fake), { env: { TEST_KEY: "k" }, exportHost: "linux", ...options.factory });
   const project = await factory.createProject("L'île");
   const slug = project.readMeta().slug;
   const git = new NodeCommandRunner();
@@ -157,9 +163,7 @@ test("échecs : raison et conseil selon la cause, demande gardée, rien à tél�
   fake.missing = "flutter";
   assert.equal((await attempt("linux")).kind, "tool");
   fake.missing = undefined;
-  const unconfigured = await attempt("macos");
-  assert.equal(unconfigured.kind, "config");
-  assert.match(unconfigured.advice, /Configuration/);
+  assert.equal((await attempt("macos")).kind, "tool");
 
   assert.equal(factory.exportKidState(slug), "failed");
   assert.throws(() => factory.exportDownload(slug, "android"), /Aucune archive/);
@@ -167,30 +171,51 @@ test("échecs : raison et conseil selon la cause, demande gardée, rien à tél�
   assert.equal(failures.length, 5);
   assert.ok(failures.every((e) => typeof e.reason === "string"));
   const overview = await factory.exportOverview(slug);
-  assert.equal(overview.targets.find((t) => t.target === "macos")?.record?.failure?.kind, "config");
+  assert.equal(overview.targets.find((t) => t.target === "macos")?.record?.failure?.kind, "tool");
 });
 
-test("GitHub : révision seule sur une branche temporaire, manuel joint, jeton absent des fichiers", async () => {
-  const { fake, factory, project, slug } = await setup({ github: true });
+test("cible impossible à construire ici : refusée sans que les sources quittent l'ordinateur", async () => {
+  const { fake, factory, slug } = await setup();
+  const overview = await factory.exportOverview(slug);
+  for (const target of ["windows", "macos"] as const) {
+    assert.equal(overview.targets.find((t) => t.target === target)?.method, "unavailable");
+    fake.calls.length = 0;
+    const record = await factory.exportGame(slug, target);
+    assert.equal(record.status, "failed");
+    assert.match(record.failure!.message, /ne peut pas être construite/);
+    assert.deepEqual(fake.calls, [], "aucune commande lancée");
+  }
+});
+
+test("macOS sur place : seule l'application entre dans l'archive", async () => {
+  const { fake, factory, slug } = await setup({ factory: { exportHost: "macos" } });
+  const record = await factory.exportGame(slug, "macos");
+  assert.equal(record.status, "ready", record.failure?.technical);
+  assert.deepEqual(fake.packed, ["l_ile.app"]);
+});
+
+test("Windows depuis WSL : un nom d'utilisateur accentué est bien lu", async () => {
+  const { fake, factory, slug } = await setup({ factory: { env: { TEST_KEY: "k", WSL_DISTRO_NAME: "Ubuntu" } } });
+  fake.windowsAppData = makeTempDir("appdata-");
+  mkdirSync(join(fake.windowsAppData, "Temp"));
   const record = await factory.exportGame(slug, "windows");
   assert.equal(record.status, "ready", record.failure?.technical);
-  assert.equal(readFileSync(factory.exportDownload(slug, "windows").path, "utf8"), "ARCHIVE DISTANTE");
-  assert.match(fake.workflow!, /runs-on: windows-latest/);
-  assert.match(fake.workflow!, /flutter build windows --release/);
-  assert.equal(fake.pushedManual, guideText(installGuide("windows", project.readMeta())));
-  assert.ok(fake.calls.some((c) => c.args.includes("--delete")), "branche supprimée");
-  assert.deepEqual(steps(project), ["validation", "preparation", "envoi", "compilation", "recuperation", "reussite", "telechargement"]);
-  assert.ok(!fake.calls.some((c) => c.args.join(" ").includes(TOKEN)), "le jeton ne passe jamais en argument");
+});
 
-  fake.conclusion = "failure";
-  const failed = await factory.exportGame(slug, "macos");
-  assert.equal(failed.failure?.kind, "code");
-  assert.match(failed.failure!.technical, /\*\*\*/);
-  assert.ok(!readFileSync(project.journalPath, "utf8").includes(TOKEN));
-  assert.ok(!readFileSync(join(project.root, "exports", "etat.json"), "utf8").includes(TOKEN));
-
-  fake.privateRepo = false;
-  assert.match((await factory.exportGame(slug, "macos")).failure!.message, /public/);
+test("un nettoyage impossible ne fait pas échouer un emballage réussi", async (t) => {
+  const { factory, project, slug } = await setup();
+  const rmSync = fs.rmSync;
+  t.mock.method(fs, "rmSync", (path: string, options?: fs.RmOptions) => {
+    if (path.includes("juego-export-")) throw new Error("EBUSY: resource busy or locked");
+    rmSync(path, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.equal((await factory.exportGame(slug, "linux")).status, "ready");
+  assert.ok(steps(project).includes("nettoyage"));
 });
 
 test("phases : on n'emballe pas un jeu en cours d'amélioration, ni une cible inconnue", async () => {

@@ -860,7 +860,7 @@
   const EXPORT_METHODS = {
     local: "Construit sur cet ordinateur.",
     windows: "Construit sur cet ordinateur, avec le Flutter installé sous Windows.",
-    github: "Construit sur GitHub : le code du jeu quitte cet ordinateur, il faut Internet, et les minutes peuvent être payantes.",
+    unavailable: "Impossible à construire sur cet ordinateur.",
   };
   let exportData = null, exportSlug = "", exportTarget = "";
 
@@ -869,7 +869,11 @@
     const p = currentProject();
     const show = () => currentView === "play" && Boolean(parentSession) && !creating && ["playtest", "feedback"].includes(currentProject()?.phase);
     if (!show()) { $("export-parent").hidden = true; return; }
-    if (p.slug !== exportSlug) { exportSlug = p.slug; exportTarget = ""; exportData = null; $("export-parent-error").textContent = ""; }
+    if (p.slug !== exportSlug) {
+      // Rien de l'autre jeu ne reste affiché ni cliquable pendant la lecture.
+      exportSlug = p.slug; exportTarget = ""; exportData = null; $("export-parent-error").textContent = "";
+      $("export-parent").hidden = true; $("export-guide").hidden = true;
+    }
     let data;
     try { data = await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/export`, {}); }
     catch (e) { $("export-parent-error").textContent = e.message; return; }
@@ -889,7 +893,7 @@
     if (box.children.length === 0) {
       for (const t of data.targets) {
         const input = h("input", { type: "radio", name: "export-target", value: t.target });
-        input.addEventListener("change", () => { exportTarget = t.target; drawExport(); });
+        input.addEventListener("change", () => { exportTarget = t.target; $("export-guide").hidden = true; drawExport(); });
         box.append(h("label", {}, input, t.label));
       }
     }
@@ -897,7 +901,7 @@
     const chosen = data.targets.find((t) => t.target === exportTarget);
     const record = chosen.record;
     $("export-method").textContent = EXPORT_METHODS[chosen.method];
-    $("export-start").disabled = data.running;
+    $("export-start").disabled = data.running || chosen.method === "unavailable";
     $("export-download").hidden = record?.status !== "ready";
     $("export-status").textContent = !record ? "" : record.status === "running" ? "Préparation en cours, cela peut prendre plusieurs minutes…"
       : record.status === "failed" ? `${record.failure.message} ${record.failure.advice}`
@@ -914,8 +918,8 @@
   }
 
   async function startExport() {
+    if (!exportData || exportSlug !== currentSlug()) return;
     const chosen = exportData.targets.find((t) => t.target === exportTarget);
-    if (chosen.method === "github" && !confirm(`Préparer la version ${chosen.label} ?\n\n${EXPORT_METHODS.github}`)) return;
     $("export-parent-error").textContent = "";
     $("export-guide").hidden = true;
     try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/export/valider`, { target: exportTarget }); }
@@ -924,6 +928,8 @@
   }
 
   async function downloadExport() {
+    if (!exportData || exportSlug !== currentSlug()) return;
+    const slug = exportSlug;
     const chosen = exportData.targets.find((t) => t.target === exportTarget);
     $("export-parent-error").textContent = "";
     try {
@@ -937,7 +943,8 @@
       const link = h("a", { href: url, download: /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition"))[1] });
       document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      showGuide(chosen.guide);
+      // Le parent a pu changer de jeu ou d'appareil pendant le téléchargement.
+      if (slug === currentSlug() && chosen.target === exportTarget) showGuide(chosen.guide);
     } catch (e) { $("export-parent-error").textContent = e.message; }
   }
 
@@ -1444,11 +1451,6 @@
       field("Délai d'une requête (ms)", num(cfg.llm, "requestTimeoutMs")),
       field("Essais par étape de fabrication", num(cfg.pipeline, "maxAttemptsPerStep"))));
 
-    cfg.export ??= {}; cfg.export.github ??= {};
-    form.append(h("h3", {}, "Emporter les jeux (facultatif)"), h("p", { class: "empty" }, "Pour construire sur GitHub les versions impossibles à construire sur cet ordinateur. Le code du jeu y est alors envoyé."), h("div", { class: "grid2" },
-      field("Dépôt GitHub privé (compte/depot)", text(cfg.export.github, "repo")),
-      field("Variable d'environnement du jeton GitHub", text(cfg.export.github, "tokenEnv"))));
-
     const adv = h("details", {}, h("summary", {}, "Réglages avancés de l'atelier"));
     const hosts = h("textarea", {}); hosts.value = (cfg.sandbox.extraAllowedHosts || []).join("\n");
     hosts.addEventListener("input", () => { cfg.sandbox.extraAllowedHosts = hosts.value.split("\n").map((l) => l.trim()).filter(Boolean); });
@@ -1475,7 +1477,7 @@
 
   /* --- vérification --- */
   const HINTS = [
-    [/^node/, "Installe Node.js 22 ou plus récent."],
+    [/^node/, "Installe Node.js 24 ou plus récent."],
     [/^git/, "Installe git et vérifie qu'il est accessible depuis le terminal."],
     [/^flutter/, "Installe Flutter et vérifie la commande « flutter doctor »."],
     [/^sbx:reseau-agent/, "Dans un terminal : sbx policy reset, puis sbx policy init deny-all, puis « Confier les clés à l'atelier »."],

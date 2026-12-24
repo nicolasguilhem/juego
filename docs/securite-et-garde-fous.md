@@ -16,7 +16,7 @@ Sur l'hôte, juego :
 
 ## Emballage des jeux
 
-Seul un adulte (session parent) valide un emballage et télécharge l'archive, qui ne contient que le jeu et son manuel. Les cibles construites sur GitHub font sortir le code du jeu de l'ordinateur : la page en avertit avant validation, le dépôt doit être privé, seule la révision validée est envoyée (sans historique) sur une branche temporaire supprimée ensuite, et l'archive distante expire au bout d'un jour. Le jeton vient d'une variable d'environnement, n'est jamais passé en argument et est masqué dans les détails d'échec. Les APK sont signés avec la clé de débogage de la machine : ils servent à l'installation directe, pas à une boutique.
+Seul un adulte (session parent) valide un emballage et télécharge l'archive, qui ne contient que le jeu et son manuel. La construction se fait uniquement sur la machine : les sources du jeu ne sont envoyées à aucun service distant. Les APK sont signés avec la clé de débogage de la machine : ils servent à l'installation directe, pas à une boutique.
 
 ## Contrôles du code produit
 

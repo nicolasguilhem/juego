@@ -53,8 +53,10 @@ Sur un jeu prêt à tester, l'enfant touche « Emporter mon jeu » : c'est une d
 |---|---|
 | Système de l'ordinateur de juego | Sur place |
 | Android | Sur place, avec le SDK Android |
-| Windows depuis WSL2 | Flutter et Visual Studio installés côté Windows, sinon GitHub Actions |
-| Autres | GitHub Actions |
+| Windows depuis WSL2 | Sur place, avec Flutter et Visual Studio installés côté Windows |
+| Autres | Indisponible : il faut lancer juego sur ce système |
+
+Tout est construit sur la machine : les sources du jeu ne sont envoyées à aucun service distant.
 
 En cas d'échec, l'adulte voit la raison (outil absent, configuration, réseau, code du jeu), quoi faire et le détail technique ; l'enfant voit seulement « Appelle un adulte ». Chaque étape est un événement `export` du journal.
 

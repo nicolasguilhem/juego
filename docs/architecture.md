@@ -26,7 +26,7 @@ flowchart LR
   SA --> PROV[Fournisseur LLM]
 ```
 
-La pile technique est TypeScript sur Node.js 22, sans framework : `zod` pour la validation, `node:test` pour les tests, `tsx` pour l'exécution. L'interface est une page HTML servie localement.
+La pile technique est TypeScript sur Node.js 24, sans framework : `zod` pour la validation, `node:test` pour les tests, `tsx` pour l'exécution. L'interface est une page HTML servie localement.
 
 ## Couches du code
 

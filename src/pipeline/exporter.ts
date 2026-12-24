@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CommandRunner, keepHeadAndTail } from "../process/runner.ts";
@@ -6,11 +6,13 @@ import type { HostPlatform, Project } from "../storage/projectStore.ts";
 import { releaseBundleDir } from "./builder.ts";
 import { ExportError, type ExportFailure, explain } from "./exportError.ts";
 import { type ExportTarget, TARGET_LABELS, archiveName, guideText, installGuide } from "./exportTargets.ts";
-import { type GithubSettings, RemoteBuilder } from "./remoteBuilder.ts";
 import { zipDirectory } from "./zip.ts";
 
-/** Comment une cible est construite : sur place, par le Flutter de Windows depuis WSL, ou sur GitHub. */
-export type BuildMethod = "local" | "windows" | "github";
+/**
+ * Comment une cible est construite : sur place ou par le Flutter de Windows depuis
+ * WSL. Les sources du jeu ne quittent jamais l'ordinateur : sinon, indisponible.
+ */
+export type BuildMethod = "local" | "windows" | "unavailable";
 
 export interface ExportRecord {
   status: "running" | "ready" | "failed";
@@ -47,9 +49,6 @@ export interface ExporterOptions {
   flutterCommand: string;
   host: HostPlatform;
   env: Record<string, string | undefined>;
-  /** Dépôt et variable du jeton, tels que configurés (vides si non configurés). */
-  github: { repo: string; tokenEnv: string };
-  pollMs?: number;
 }
 
 /** Emballe la version validée d'un jeu pour une cible : archive avec le jeu et son manuel, rien d'autre. */
@@ -62,18 +61,7 @@ export class Exporter {
   async method(target: ExportTarget): Promise<BuildMethod> {
     if (target === "android" || target === this.options.host) return "local";
     if (target === "windows" && this.options.host === "linux" && (await this.windowsFlutter())) return "windows";
-    return "github";
-  }
-
-  private githubSettings(): GithubSettings {
-    const { repo, tokenEnv } = this.options.github;
-    const missing = (message: string) =>
-      new ExportError("config", message, "Dans la Configuration, indique un dépôt GitHub privé et le nom de la variable d'environnement qui contient le jeton, puis relance juego avec cette variable.");
-    if (!repo || !tokenEnv) throw missing("GitHub n'est pas configuré : il est nécessaire pour cette cible.");
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw missing("Le dépôt GitHub doit s'écrire « compte/depot ».");
-    const token = this.options.env[tokenEnv];
-    if (!token) throw missing(`La variable d'environnement ${tokenEnv} (jeton GitHub) est absente.`);
-    return { repo, token };
+    return "unavailable";
   }
 
   private async windowsFlutter(): Promise<boolean> {
@@ -85,15 +73,21 @@ export class Exporter {
     }
   }
 
-  async build(project: Project, target: ExportTarget, iteration: number, commit: string, onStep: (step: string) => void): Promise<string> {
+  async build(project: Project, target: ExportTarget, iteration: number, commit: string, onStep: (step: string, extra?: Record<string, unknown>) => void): Promise<string> {
     const meta = project.readMeta();
     const what = TARGET_LABELS[target];
     const file = archiveName(meta.slug, iteration, target);
     const base = file.replace(/\.(zip|tar\.gz)$/, "");
     const guide = guideText(installGuide(target, meta));
     const method = await this.method(target);
-    // Une configuration incomplète se signale avant tout travail.
-    const github = method === "github" ? this.githubSettings() : undefined;
+    // Une cible impossible à construire ici se signale avant tout travail.
+    if (method === "unavailable") {
+      const needed =
+        target === "windows" && this.options.host === "linux"
+          ? "Installe Flutter et Visual Studio côté Windows (voir docs/installation.md), puis relance."
+          : `Il faut lancer juego sur un ordinateur ${what}.`;
+      throw new ExportError("tool", `La version ${what} ne peut pas être construite sur cet ordinateur.`, needed);
+    }
     const workDir = mkdtempSync(join(tmpdir(), "juego-export-"));
     let windowsDir: string | undefined;
     try {
@@ -101,38 +95,21 @@ export class Exporter {
       const clone = join(workDir, "jeu");
       await this.run("git", ["clone", "--quiet", project.sourceDir, clone], what);
       await this.run("git", ["-C", clone, "checkout", "--quiet", commit], what);
-      let archive: string;
-      if (github) {
-        const version = await this.run(this.options.flutterCommand, ["--version", "--machine"], what);
-        const flutterVersion = (JSON.parse(version.slice(version.indexOf("{"))) as { frameworkVersion: string }).frameworkVersion;
-        archive = await new RemoteBuilder(this.runner, github, this.options.pollMs).build({
-          dir: clone,
-          workDir,
-          target: target as Exclude<ExportTarget, "android">,
-          slug: meta.slug,
-          dartPackage: meta.dartPackage,
-          flutterVersion,
-          archive: file,
-          guide,
-          onStep,
-        });
-      } else {
-        let cwd = clone;
-        if (method === "windows") {
-          windowsDir = await this.windowsWorkDir(what);
-          cwd = join(windowsDir, "jeu");
-          cpSync(clone, cwd, { recursive: true });
-        }
-        onStep("compilation");
-        const flutter = (args: string[]) =>
-          method === "windows" ? this.run("cmd.exe", ["/d", "/c", "flutter.bat", ...args], what, cwd) : this.run(this.options.flutterCommand, args, what, cwd);
-        if (!existsSync(join(cwd, target))) await flutter(["create", "--platforms", target, "--project-name", meta.dartPackage, "--org", "fr.juego", "--empty", "--no-pub", "."]);
-        if (target === "android") labelAndroid(cwd, meta.name);
-        await flutter(["pub", "get"]);
-        await flutter(["build", target === "android" ? "apk" : target, "--release"]);
-        onStep("archive");
-        archive = await this.pack(target, cwd, workDir, base, file, meta, guide, what);
+      let cwd = clone;
+      if (method === "windows") {
+        windowsDir = await this.windowsWorkDir(what);
+        cwd = join(windowsDir, "jeu");
+        cpSync(clone, cwd, { recursive: true });
       }
+      onStep("compilation");
+      const flutter = (args: string[]) =>
+        method === "windows" ? this.run("cmd.exe", ["/d", "/c", "flutter.bat", ...args], what, cwd) : this.run(this.options.flutterCommand, args, what, cwd);
+      if (!existsSync(join(cwd, target))) await flutter(["create", "--platforms", target, "--project-name", meta.dartPackage, "--org", "fr.juego", "--empty", "--no-pub", "."]);
+      if (target === "android") labelAndroid(cwd, meta.name);
+      await flutter(["pub", "get"]);
+      await flutter(["build", target === "android" ? "apk" : target, "--release"]);
+      onStep("archive");
+      const archive = await this.pack(target, cwd, workDir, base, file, meta, guide, what);
       const destination = archivePath(project, iteration, file);
       mkdirSync(join(project.root, "exports", `v${iteration}`), { recursive: true });
       // Copie à côté puis renommage : une archive incomplète n'est jamais proposée.
@@ -140,8 +117,16 @@ export class Exporter {
       renameSync(`${destination}.tmp`, destination);
       return file;
     } finally {
-      rmSync(workDir, { recursive: true, force: true });
-      if (windowsDir) rmSync(windowsDir, { recursive: true, force: true });
+      // Un fichier encore tenu (antivirus, processus de compilation) ne doit ni faire
+      // échouer un emballage réussi, ni masquer la cause d'un échec.
+      for (const dir of [workDir, windowsDir]) {
+        if (!dir) continue;
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+          onStep("nettoyage", { reason: (error as Error).message });
+        }
+      }
     }
   }
 
@@ -166,7 +151,13 @@ export class Exporter {
     } else {
       const bundle = releaseBundleDir(target).map((d) => join(cwd, d)).find((d) => existsSync(d));
       if (!bundle) throw missing();
-      cpSync(bundle, join(folder, "jeu"), { recursive: true, verbatimSymlinks: true });
+      const copy = (from: string, to: string) => cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+      if (target === "macos") {
+        // Le dossier de sortie contient aussi des produits de compilation : seule l'application part.
+        const apps = readdirSync(bundle).filter((name) => name.endsWith(".app"));
+        if (apps.length === 0) throw missing();
+        for (const app of apps) copy(join(bundle, app), join(folder, "jeu", app));
+      } else copy(bundle, join(folder, "jeu"));
     }
     writeFileSync(join(folder, "INSTALLATION.txt"), target === "windows" || target === "android" ? guide.replaceAll("\n", "\r\n") : guide);
     const archive = join(workDir, file);
@@ -177,12 +168,13 @@ export class Exporter {
   }
 
   private async windowsWorkDir(what: string): Promise<string> {
-    const local = (await this.run("cmd.exe", ["/d", "/c", "echo", "%LOCALAPPDATA%"], what, "/mnt/c")).trim();
+    // /u : sortie en UTF-16 ; la page de code par défaut abîmerait un nom d'utilisateur accentué.
+    const local = (await this.run("cmd.exe", ["/u", "/d", "/c", "echo", "%LOCALAPPDATA%"], what, "/mnt/c", "utf16le")).trim();
     const temp = (await this.run("wslpath", ["-u", local], what)).trim();
     return mkdtempSync(join(temp, "Temp", "juego-export-"));
   }
 
-  private async run(command: string, args: string[], what: string, cwd?: string): Promise<string> {
+  private async run(command: string, args: string[], what: string, cwd?: string, encoding?: "utf16le"): Promise<string> {
     let result;
     try {
       result = await this.runner.run(command, args, { cwd, timeoutMs: 45 * 60_000 });
@@ -191,7 +183,7 @@ export class Exporter {
     }
     if (result.timedOut) throw new ExportError("unknown", `La préparation pour ${what} a pris trop de temps.`, "Relance la préparation.", result.stderr);
     if (result.exitCode !== 0) throw explain(keepHeadAndTail(`${result.stdout}\n${result.stderr}`.trim(), 500, 5000), what);
-    return result.stdout;
+    return encoding ? result.stdoutBuffer.toString(encoding) : result.stdout;
   }
 }
 

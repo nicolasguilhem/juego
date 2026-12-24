@@ -49,8 +49,6 @@ export interface FactoryOptions {
   bus?: ProgressBus;
   /** Dossier que la sandbox ne peut pas recréer (par défaut `/root`) ; remplaçable pour les tests. */
   rootHome?: string;
-  /** Intervalle de suivi d'un emballage sur GitHub ; remplaçable pour les tests. */
-  exportPollMs?: number;
   /** Système de la machine qui emballe ; remplaçable pour les tests. */
   exportHost?: HostPlatform;
 }
@@ -703,7 +701,7 @@ export class Factory {
     log("validation");
     const task = this.exportQueue.then(async (): Promise<ExportRecord> => {
       try {
-        const file = await this.exporter().build(project, target, build.iteration, build.commit, (step) => log(step));
+        const file = await this.exporter().build(project, target, build.iteration, build.commit, (step, extra) => log(step, extra));
         const record: ExportRecord = { ...running, status: "ready", at: new Date().toISOString(), file };
         save(record, false);
         log("reussite", { file });
@@ -758,17 +756,12 @@ export class Factory {
       flutterCommand: this.config.flutter.command,
       host: this.options.exportHost ?? detectHostPlatform(),
       env: this.env,
-      github: this.config.export.github,
-      pollMs: this.options.exportPollMs,
     });
   }
 
   private failureOf(error: unknown): ExportFailure {
-    const { repo: _repo, tokenEnv } = this.config.export.github;
-    const token = this.env[tokenEnv];
-    const scrub = (text: string) => (token ? text.replaceAll(token, "***") : text);
-    if (error instanceof ExportError) return { kind: error.kind, message: error.message, advice: error.advice, technical: scrub(error.technical) };
-    return { kind: "unknown", message: "La préparation a échoué.", advice: "Regarde le détail technique puis relance.", technical: scrub((error as Error).message) };
+    if (error instanceof ExportError) return { kind: error.kind, message: error.message, advice: error.advice, technical: error.technical };
+    return { kind: "unknown", message: "La préparation a échoué.", advice: "Regarde le détail technique puis relance.", technical: (error as Error).message };
   }
 
   /** Lance la dernière version construite ; à la fermeture, juego passe au sondage. */
@@ -843,7 +836,7 @@ export class Factory {
   async doctor(): Promise<DoctorCheck[]> {
     const checks: DoctorCheck[] = [];
     const major = Number(process.versions.node.split(".")[0]);
-    checks.push({ id: "node", ok: major >= 22, message: `Node.js ${process.versions.node}` });
+    checks.push({ id: "node", ok: major >= 24, message: `Node.js ${process.versions.node}` });
     checks.push(await this.commandCheck("git", "git", ["--version"]));
     checks.push(await this.commandCheck("flutter", this.config.flutter.command, ["--version"]));
     try {
@@ -891,17 +884,7 @@ export class Factory {
     checks.push({ id: "kit", ok: !kitIsLocal || existsSync(kit), message: `kit Flutter : ${kit}` });
     checks.push({ id: "gabarit", ok: existsSync(TEMPLATE_DIR), message: `gabarit : ${TEMPLATE_DIR}` });
     checks.push(...(await this.hostToolchainChecks()));
-    checks.push(...(await this.exportChecks()));
     return checks;
-  }
-
-  /** Seulement si GitHub est configuré pour l'emballage. */
-  private async exportChecks(): Promise<DoctorCheck[]> {
-    const { repo, tokenEnv } = this.config.export.github;
-    if (!repo && !tokenEnv) return [];
-    const gh = await this.commandCheck("emballage:gh", "gh", ["--version"]);
-    const present = Boolean(repo && this.env[tokenEnv]);
-    return [gh, { id: "emballage:github", ok: present, message: present ? repo : "dépôt ou variable du jeton GitHub absent" }];
   }
 
   /**

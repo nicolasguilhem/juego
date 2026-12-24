@@ -26,8 +26,6 @@ export function explain(output: string, what: string): ExportError {
   const make = (kind: FailureKind, message: string, advice: string) => new ExportError(kind, message, advice, output);
   if (/No Android SDK|Unable to locate Android SDK|ANDROID_HOME|licen[cs]es? .*not.*accepted|JAVA_HOME|Visual Studio toolchain|suitable Visual Studio|CMake is required|No development certificates|xcodebuild: error/i.test(output))
     return make("tool", `Il manque un outil pour ${what}.`, "Lance « flutter doctor » sur la machine qui construit et installe ce qu'il signale (voir docs/installation.md).");
-  if (/Bad credentials|HTTP 401|HTTP 403|Authentication failed|Permission to .* denied|Resource not accessible|Repository not found/i.test(output))
-    return make("config", "GitHub refuse l'accès.", "Vérifie le dépôt dans la configuration et les droits du jeton (contenu et Actions en écriture, fichiers de workflow).");
   if (/SocketException|Could not resolve|Failed host lookup|Connection (refused|reset|timed out)|Network is unreachable|UnknownHostException/i.test(output))
     return make("network", "La connexion Internet a manqué pendant la préparation.", "Vérifie la connexion puis relance.");
   if (/\blib[\\/][\w\\/]+\.dart:\d+:\d+/.test(output))

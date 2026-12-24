@@ -6,7 +6,7 @@ L'installation est faite une fois par un adulte. Comptez une à deux heures, sur
 
 | Outil | Pourquoi | Vérification |
 |---|---|---|
-| Node.js 22 ou plus | Exécute juego | `node --version` |
+| Node.js 24 ou plus | Exécute juego | `node --version` |
 | git | Versionne les projets | `git --version` |
 | Flutter (stable) et la chaîne de bureau de votre système | Construit le jeu pour cet ordinateur | `flutter doctor` |
 | Docker Sandboxes (`sbx`) et un compte Docker | Isole l'agent de code dans une microVM | `sbx version` |
@@ -21,7 +21,7 @@ Docker Sandboxes s'installe comme un CLI autonome (`brew install docker/tap/sbx`
 
 - **Android** : SDK Android (outils en ligne de commande suffisants), licences acceptées avec `flutter doctor --android-licenses`, et un JDK.
 - **Windows depuis WSL2** : Flutter et Visual Studio (« Développement Desktop en C++ ») installés côté Windows, avec `flutter.bat` dans le `PATH` de Windows.
-- **Autres systèmes** : un dépôt GitHub **privé** dédié, les Actions activées, la commande `gh`, et un jeton (droits en écriture sur le contenu, les Actions et les workflows) dans une variable d'environnement. Indiquez `export.github.repo` et `export.github.tokenEnv` dans la configuration.
+- **Autres systèmes** : la version d'un système se construit sur un ordinateur de ce système.
 
 ## 2. Installer juego
 

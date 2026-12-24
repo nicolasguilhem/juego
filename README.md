@@ -17,7 +17,7 @@ Chaque jeu respecte une architecture technique stricte et commune (jeu 2D hors l
 
 ## Démarrage rapide (adulte)
 
-Prérequis : Node.js 22, git, Flutter avec la chaîne de compilation de bureau de votre système, Docker Sandboxes (`sbx`) et un ou plusieurs fournisseurs LLM compatibles avec l'API OpenAI. Le détail est dans le [guide d'installation](docs/installation.md).
+Prérequis : Node.js 24, git, Flutter avec la chaîne de compilation de bureau de votre système, Docker Sandboxes (`sbx`) et un ou plusieurs fournisseurs LLM compatibles avec l'API OpenAI. Le détail est dans le [guide d'installation](docs/installation.md).
 
 ```sh
 npm install
