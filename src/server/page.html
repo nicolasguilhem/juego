@@ -189,7 +189,8 @@
   .checks li.ok { border-color: var(--done); } .checks li.ko { border-color: #B3261E; }
   .checks .hint { display: block; color: var(--ink-soft); font-size: 0.95rem; }
   .projects { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
-  .projects button { width: 100%; height: 100%; text-align: left; border-radius: var(--radius-small); min-height: 9rem; background: var(--paper); color: var(--ink); border: 3px solid var(--sky); font-weight: 600; display: flex; flex-direction: column; gap: 0.4rem; align-content: start; padding: 1rem 1.25rem; }
+  .projects li { display: flex; flex-direction: column; gap: 0.5rem; }
+  .projects button { width: 100%; flex: 1; text-align: left; border-radius: var(--radius-small); min-height: 9rem; background: var(--paper); color: var(--ink); border: 3px solid var(--sky); font-weight: 600; display: flex; flex-direction: column; gap: 0.4rem; align-content: start; padding: 1rem 1.25rem; }
   .projects button:hover, .projects button:focus-visible { border-color: var(--teal); }
   .projects .tile-name { font-size: 1.3rem; font-weight: 800; }
   .projects .tile-step, .projects .tile-version { font-weight: 600; }
@@ -327,9 +328,8 @@
       <button class="primary" id="improve" type="button">Améliorer mon jeu</button>
     </div>
     <div class="actions" id="actions">
-      <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Tester mon jeu</a>
+      <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Jouer à mon jeu</a>
       <p id="play-note" role="status" hidden></p>
-      <button class="secondary" id="finish" type="button">Mon jeu est fini !</button>
     </div>
     <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
@@ -781,8 +781,6 @@
     $("build").hidden = phase !== "implementing" || (improving && busy);
     $("build").disabled = busy;
     $("build").textContent = improving ? "Reprendre l'amélioration" : "Fabriquer mon jeu";
-    $("finish").hidden = !["playtest", "feedback"].includes(phase);
-    $("finish").disabled = busy;
     document.body.classList.toggle("working", Boolean(busy));
   }
 
@@ -796,7 +794,6 @@
     needsAdult: "Juego a besoin d'un adulte pour continuer.",
     playtest: "Ton jeu est prêt ! Teste-le, puis dis-moi ce que tu en penses.",
     feedback: "Ton jeu est prêt ! Teste-le, puis dis-moi ce que tu en penses.",
-    done: "Bravo, ton jeu est terminé ! 🎉",
   };
 
   const making = () => (currentProject()?.iteration > 1 ? "J'améliore ton jeu !" : "Je fabrique ton jeu !");
@@ -821,9 +818,9 @@
     }));
   }
 
-  /* « Tester mon jeu » ouvre la version web, seulement quand elle correspond à la dernière version. */
+  /* « Jouer à mon jeu » ouvre la version web, seulement quand elle correspond à la dernière version. */
   function renderPlay(info, phase) {
-    const testable = ["playtest", "feedback", "done"].includes(phase);
+    const testable = ["playtest", "feedback"].includes(phase);
     const url = testable && !info.webOutdated ? info.webUrl : undefined;
     $("play").hidden = !url;
     if (url) $("play").href = url; else $("play").removeAttribute("href");
@@ -1085,7 +1082,6 @@
   $("survey-send").addEventListener("click", sendSurvey);
   $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
   $("improve").addEventListener("click", chooseIdeas);
-  $("finish").addEventListener("click", async () => { if (!confirm("Ton jeu est vraiment fini ? Tu ne pourras plus l'améliorer.")) return; await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
   $("new-create").addEventListener("click", async () => {
     $("new-error").textContent = "";
     try { const r = await api("/api/projets", { name: $("new-name").value }); creating = false; await refresh(); $("project").value = r.slug; refresh(); }
@@ -1418,7 +1414,10 @@
         h("span", { class: "tile-name" }, p.name),
         h("span", { class: "tile-step" }, `${st ? st.label : ""}${p.running ? " (juego travaille…)" : ""}`),
         h("span", { class: "tile-version" }, version));
-      return h("li", {}, b);
+      if (!p.webUrl) return h("li", {}, b);
+      // Un lien à côté du bouton de la carte : jamais dedans.
+      const play = h("a", { class: "button secondary", href: p.webUrl, target: "_blank", rel: "noopener", "aria-label": `Jouer à ${p.name}` }, "Jouer");
+      return h("li", {}, b, play);
     });
     tiles.push(h("li", { class: "tile-new" }, h("button", { type: "button", onclick: () => { creating = true; showView("play"); } }, "+ Nouveau jeu")));
     list.replaceChildren(...tiles);

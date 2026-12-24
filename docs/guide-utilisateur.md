@@ -32,7 +32,7 @@ Touche « Fabriquer mon jeu ». Juego travaille tout seul ; ça peut prendre lon
 
 ### Station 6 : Je teste et j'améliore
 
-Touche « Tester mon jeu » : ton jeu s'ouvre dans un nouvel onglet. Réponds ensuite au petit sondage. Juego te propose des améliorations : coche celles que tu veux, touche « Améliorer mon jeu », et il se met au travail sous tes yeux. Quand tu es content, touche « Mon jeu est fini ! ».
+Touche « Jouer à mon jeu » : ton jeu s'ouvre dans un nouvel onglet. Réponds ensuite au petit sondage. Juego te propose des améliorations : coche celles que tu veux, touche « Améliorer mon jeu », et il se met au travail sous tes yeux. Tu peux recommencer autant de fois que tu veux : ton jeu reste toujours améliorable. Pour jouer sans l'ouvrir, touche « Jouer » sur sa carte dans « Mes jeux ».
 
 ## Pour l'adulte qui accompagne
 

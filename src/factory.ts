@@ -380,13 +380,6 @@ export class Factory {
     this.workshopFilesOnly(this.store.open(slug)).feedback.forget(id);
   }
 
-  /** L'enfant déclare son jeu terminé. */
-  finish(slug: string): void {
-    const project = this.store.open(slug);
-    this.openFeedback(project);
-    this.applyEvent(project, { type: "gameFinished" });
-  }
-
   readSnapshot(slug: string) {
     const project = this.store.open(slug);
     const meta = project.readMeta();
@@ -564,7 +557,7 @@ export class Factory {
     const project = this.store.open(slug);
     const meta = project.readMeta();
     const last = meta.builds.at(-1);
-    if (!last || !["playtest", "feedback", "done"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
+    if (!last || !["playtest", "feedback"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
     const key = `${slug}:${last.iteration}`;
     if (this.webAttempts.has(key) || this.webVersion(slug)?.latest) return;
     this.webAttempts.add(key);

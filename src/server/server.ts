@@ -131,9 +131,11 @@ export function startServer(
       if (req.method === "GET" && url.pathname === "/api/projets") {
         if (!factory) return json(res, 200, { stations: STATIONS, projects: [], configured: false });
         const projects = factory.store.list().map((slug) => {
+          // Un seul jeu préparé à la fois : la liste, relue régulièrement, passe ensuite au suivant.
+          if (gamesListening && !need().isPreparingWeb()) need().ensureWeb(slug);
           const meta = need().store.open(slug).readMeta();
           const last = meta.builds[meta.builds.length - 1];
-          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase, meta.state.iteration), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
+          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase, meta.state.iteration), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), webUrl: webInfo(slug, req).webUrl, lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
         });
         return json(res, 200, { stations: STATIONS, projects, configured: true });
       }
@@ -211,9 +213,6 @@ export function startServer(
         }
         case "retours/oublier":
           f.feedbackForget(slug, String(body.id ?? ""));
-          return json(res, 200, { ok: true });
-        case "terminer":
-          f.finish(slug);
           return json(res, 200, { ok: true });
         default:
           return send(res, 404, "Introuvable");
