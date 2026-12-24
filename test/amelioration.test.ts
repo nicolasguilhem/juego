@@ -184,18 +184,15 @@ test("port des jeux occupé : un autre port est ouvert et le lien de test reste 
   other.close();
 });
 
-test("améliorer : trois idées au maximum, les autres sont reproposées avant de retester", async () => {
+test("améliorer : trois idées au maximum, elles quittent la boîte quand la version est prête", async () => {
   const { project, slug } = await readyToBuild({ web: true });
-  const answers = [{ markdown: "inutile" }];
-  const factory = new Factory({ ...TEST_CONFIG, projectsDir: join(project.root, "..") }, flutterRunner({ web: true }), {
-    env: { TEST_KEY: "k" },
-    rootHome: "/inexistant",
-    fetch: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answers[0]) } }] })),
-  });
+  const outcome = { web: true };
+  const factory = new Factory({ ...TEST_CONFIG, projectsDir: join(project.root, "..") }, flutterRunner(outcome), { env: { TEST_KEY: "k" }, rootHome: "/inexistant" });
   await factory.fabricate(slug);
   const ideas = ["p1", "p2", "p3", "p4", "p5"].map((id) => ({ id, kind: "bug", kidText: id, change: id }));
+  // Propositions d'un projet antérieur à la boîte à idées : elles sont reprises.
   writeFileSync(join(project.feedbackDir, "propositions-iteration-1.json"), JSON.stringify(ideas));
-  project.setState({ ...project.readMeta().state, phase: "feedback" });
+  const box = () => factory.readSnapshot(slug).ideas.map((p) => [p.id, p.inProgress ?? false]);
 
   const tooMany = await factory.feedbackChoose(slug, ["p1", "p2", "p3", "p4"], false);
   assert.equal(tooMany.ok, false);
@@ -203,19 +200,30 @@ test("améliorer : trois idées au maximum, les autres sont reproposées avant d
 
   assert.equal((await factory.feedbackChoose(slug, ["p1", "p2", "p3"], false)).ok, true);
   assert.equal(project.readMeta().state.iteration, 2);
-  const pending = () => factory.readSnapshot(slug).proposals.map((p) => [p.id, p.leftover ?? false]);
-  assert.deepEqual(pending(), [["p4", true], ["p5", true]]);
-
-  // La nouvelle version est prête : l'enfant choisit sans avoir retesté, ou remet à plus tard.
-  project.setState({ ...project.readMeta().state, phase: "playtest" });
-  factory.feedbackPostpone(slug);
-  assert.deepEqual(pending(), [["p4", false], ["p5", false]]);
-  assert.equal((await factory.feedbackChoose(slug, ["p4"], false)).ok, true);
-  assert.equal(project.readMeta().state.iteration, 3);
-  assert.deepEqual(pending(), [], "moins de trois idées cochées : rien n'est reproposé");
+  assert.deepEqual(box(), [["p1", true], ["p2", true], ["p3", true], ["p4", false], ["p5", false]]);
+  assert.throws(() => factory.feedbackForget(slug, "p1"), /en train d'être ajoutée/);
+  factory.feedbackForget(slug, "p4");
+  assert.deepEqual(box(), [["p1", true], ["p2", true], ["p3", true], ["p5", false]]);
 });
 
-test("ligne de commande : choisir réussit, et les idées restantes sont proposées dès la version prête", async () => {
+test("améliorer : une idée en cours reste après un échec et disparaît à la reprise réussie", async () => {
+  const outcome = { web: true };
+  const { factory, project, slug } = await readyToBuild(outcome);
+  await factory.fabricate(slug);
+  writeFileSync(join(project.feedbackDir, "boite-a-idees.json"), JSON.stringify({ next: 3, ideas: [{ id: "p1", kind: "bug", kidText: "Réparer", change: "réparer", inProgress: true }, { id: "p2", kind: "bug", kidText: "Plus tard", change: "-" }] }));
+  project.setState({ ...project.readMeta().state, phase: "implementing" });
+  const ids = () => factory.readSnapshot(slug).ideas.map((p) => p.id);
+
+  outcome.web = false;
+  assert.equal((await factory.fabricate(slug)).status, "needsAdult");
+  assert.deepEqual(ids(), ["p1", "p2"]);
+  outcome.web = true;
+  factory.resumeAfterAdult(slug);
+  assert.equal((await factory.fabricate(slug)).status, "ready");
+  assert.deepEqual(ids(), ["p2"]);
+});
+
+test("ligne de commande : choisir réussit, et la boîte à idées reste lisible une fois la version prête", async () => {
   const { project, slug } = await readyToBuild({ web: true });
   const ideas = ["p1", "p2", "p3", "p4"].map((id) => ({ id, kind: "bug", kidText: `idée ${id}`, change: id }));
   writeFileSync(join(project.feedbackDir, "propositions-iteration-1.json"), JSON.stringify(ideas));
@@ -227,7 +235,7 @@ test("ligne de commande : choisir réussit, et les idées restantes sont propos�
 
   // La promesse est rejetée si le code de sortie n'est pas 0.
   const chosen = await juego("retours", slug, "--choisir", "p1,p2,p3");
-  assert.match(chosen.stdout, /Des idées restent de côté/);
+  assert.match(chosen.stdout, /Changements enregistrés/);
 
   project.setState({ ...project.readMeta().state, phase: "playtest" });
   assert.match((await juego("retours", slug)).stdout, /idée p4/);

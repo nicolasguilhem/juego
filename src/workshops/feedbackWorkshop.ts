@@ -44,9 +44,18 @@ export interface Proposal {
   kidText: string;
   change: string;
   styleUpdate?: { slot: string; value: string } | null;
-  /** Idée laissée de côté à l'amélioration précédente, à proposer avant de retester. */
-  leftover?: boolean;
+  /** Choisie pour l'amélioration en cours : retirée quand la nouvelle version est prête. */
+  inProgress?: boolean;
 }
+
+/** Les idées d'un jeu, conservées d'une version à l'autre. `next` numérote les suivantes. */
+interface IdeaBox {
+  next: number;
+  ideas: Proposal[];
+}
+
+/** Deux formulations identiques à la casse et à la ponctuation près sont la même idée. */
+const ideaKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 export const MAX_CHOICES = 3;
 const TOO_MANY = `Coche au maximum ${MAX_CHOICES} idées : les autres attendront le tour suivant.`;
@@ -71,8 +80,21 @@ export class FeedbackWorkshop {
     private readonly deps: { project: Project; llm: LlmClient; guardian: Guardian; design: DesignWorkshop },
   ) {}
 
-  private proposalsPath(iteration: number): string {
-    return join(this.deps.project.feedbackDir, `propositions-iteration-${iteration}.json`);
+  private get boxPath(): string {
+    return join(this.deps.project.feedbackDir, "boite-a-idees.json");
+  }
+
+  /** Sans boîte encore écrite, reprend les propositions d'un projet d'une version précédente de juego. */
+  private readBox(): IdeaBox {
+    if (existsSync(this.boxPath)) return JSON.parse(readFileSync(this.boxPath, "utf8")) as IdeaBox;
+    const legacy = join(this.deps.project.feedbackDir, `propositions-iteration-${this.deps.project.readMeta().state.iteration}.json`);
+    const old = existsSync(legacy) ? (JSON.parse(readFileSync(legacy, "utf8")) as Array<Proposal & { leftover?: boolean }>) : [];
+    const ideas = old.map(({ leftover: _, ...p }) => p);
+    return { next: Math.max(0, ...ideas.map((p) => Number(p.id.slice(1)) || 0)) + 1, ideas };
+  }
+
+  private writeBox(box: IdeaBox): void {
+    writeFileSync(this.boxPath, `${JSON.stringify(box, null, 2)}\n`);
   }
 
   /**
@@ -105,6 +127,7 @@ export class FeedbackWorkshop {
     const sinceBuild = journal.slice(journal.map((e) => e.kind).lastIndexOf("build") + 1);
     const crash = sinceBuild.filter((e) => e.kind === "gameClosed" && e.crashed).at(-1);
     const spec = readFileSync(project.specificationPath, "utf8");
+    const known = this.readIdeas().map((p) => `- ${p.kidText}`).join("\n");
     const result = await llm.chatJson("feedbackAnalyst", [
       {
         role: "system",
@@ -112,11 +135,11 @@ export class FeedbackWorkshop {
 propose au plus 6 changements concrets. Classe chacun : "bug" (le jeu ne fait pas ce que dit la spécification), "rule" (changement de règle
 ou de fonctionnalité), "visual" (couleurs, boutons, animations ; styleUpdate avec une case parmi ${DESIGN_SLOTS.map((s) => s.id).join(", ")}),
 "outOfScope" (impossible : en ligne, sons, indices, temps réel, images…). kidText : une phrase simple pour l'enfant.
-change : description précise pour l'équipe. Réponds en JSON : {"proposals": [{"kind", "kidText", "change", "styleUpdate"}]}`,
+change : description précise pour l'équipe. Ne repropose aucune des idées déjà dans la boîte à idées. Réponds en JSON : {"proposals": [{"kind", "kidText", "change", "styleUpdate"}]}`,
       },
       {
         role: "user",
-        content: `<sondage>\n${JSON.stringify(survey)}\n</sondage>\n<specification>\n${spec}\n</specification>${crash ? `\n<plantage>\n${String(crash.stderrTail ?? "").slice(-3000)}\n</plantage>` : ""}`,
+        content: `<sondage>\n${JSON.stringify(survey)}\n</sondage>\n<specification>\n${spec}\n</specification>${known ? `\n<boite_a_idees>\n${known}\n</boite_a_idees>` : ""}${crash ? `\n<plantage>\n${String(crash.stderrTail ?? "").slice(-3000)}\n</plantage>` : ""}`,
       },
     ], proposalsSchema);
 
@@ -124,40 +147,54 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
     if (outbound.decision !== "accept") return { proposals: [], ideasForLater: [], kidMessage: "Je réfléchis encore à tes idées, réessaie dans un instant." };
 
     const ideasForLater: string[] = [];
-    const proposals: Proposal[] = [];
-    result.proposals.forEach((p, index) => {
+    const found: Array<Omit<Proposal, "id">> = [];
+    for (const p of result.proposals) {
       if (p.kind === "outOfScope") {
         addIdeaForLater(project, p.kidText);
         ideasForLater.push(p.kidText);
       } else {
-        proposals.push({ id: `p${index + 1}`, ...p });
+        found.push(p);
       }
-    });
-    this.writeProposals(proposals);
-    return { proposals, ideasForLater };
+    }
+    return { proposals: this.addIdeas(found), ideasForLater };
   }
 
-  readProposals(): Proposal[] {
-    const path = this.proposalsPath(this.deps.project.readMeta().state.iteration);
-    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Proposal[]) : [];
+  readIdeas(): Proposal[] {
+    return this.readBox().ideas;
   }
 
-  private writeProposals(proposals: Proposal[]): void {
-    writeFileSync(this.proposalsPath(this.deps.project.readMeta().state.iteration), `${JSON.stringify(proposals, null, 2)}\n`);
+  /** Ajoute à la boîte les idées qui n'y sont pas déjà, et les renvoie. */
+  private addIdeas(found: Array<Omit<Proposal, "id">>): Proposal[] {
+    const box = this.readBox();
+    const known = new Set(box.ideas.map((p) => ideaKey(p.kidText)));
+    const added: Proposal[] = [];
+    for (const idea of found) {
+      const key = ideaKey(idea.kidText);
+      if (known.has(key)) continue;
+      known.add(key);
+      added.push({ ...idea, id: `p${box.next++}` });
+    }
+    box.ideas.push(...added);
+    this.writeBox(box);
+    return added;
   }
 
-  /**
-   * Après le passage à l'itération suivante : quand l'enfant a coché le maximum,
-   * les idées restantes lui sont reproposées.
-   */
-  carryOver(previous: Proposal[], ids: string[]): void {
-    const rest = previous.filter((p) => !ids.includes(p.id));
-    if (previous.length - rest.length === MAX_CHOICES && rest.length > 0) this.writeProposals(rest.map((p) => ({ ...p, leftover: true })));
+  /** L'enfant jette une idée. Refusé pour une idée en cours de fabrication. */
+  forget(id: string): void {
+    const box = this.readBox();
+    if (box.ideas.some((p) => p.id === id && p.inProgress)) throw new Error("Cette idée est en train d'être ajoutée à ton jeu.");
+    this.writeBox({ ...box, ideas: box.ideas.filter((p) => p.id !== id) });
   }
 
-  /** L'enfant préfère tester d'abord : les idées restent proposées, sans s'imposer. */
-  postpone(): void {
-    this.writeProposals(this.readProposals().map(({ leftover: _, ...p }) => p));
+  markInProgress(ids: string[]): void {
+    const box = this.readBox();
+    this.writeBox({ ...box, ideas: box.ideas.map((p) => (ids.includes(p.id) ? { ...p, inProgress: true } : p)) });
+  }
+
+  /** La nouvelle version est prête : les idées qu'elle contient quittent la boîte. */
+  completeInProgress(): void {
+    const box = this.readBox();
+    if (box.ideas.some((p) => p.inProgress)) this.writeBox({ ...box, ideas: box.ideas.filter((p) => !p.inProgress) });
   }
 
   /**
@@ -167,7 +204,7 @@ change : description précise pour l'équipe. Réponds en JSON : {"proposals": [
    */
   async applyChoices(ids: string[]): Promise<ApplyResult> {
     const { project, llm } = this.deps;
-    const chosen = this.readProposals().filter((p) => ids.includes(p.id));
+    const chosen = this.readIdeas().filter((p) => ids.includes(p.id) && !p.inProgress);
     if (chosen.length === 0) return { ok: false, kidMessage: "Coche au moins une idée.", issues: ["Aucune proposition choisie."] };
     if (chosen.length > MAX_CHOICES) return { ok: false, kidMessage: TOO_MANY, issues: [TOO_MANY] };
 

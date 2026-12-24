@@ -10,7 +10,7 @@ Ouvre juego, touche « Inventer un nouveau jeu » et donne un nom à ton jeu. Tu
 
 Le chef d'atelier te pose des questions sur ton jeu, une à la fois. Tu peux écrire ta réponse ou toucher une des propositions. À droite, la fiche de ton jeu se remplit ; une coche ✓ veut dire que vous êtes d'accord sur ce point.
 
-Certaines idées ne sont pas possibles dans juego (jouer sur Internet, des jeux qui vont très vite, des photos, du son). Le chef d'atelier te proposera toujours quelque chose qui ressemble à ton idée. Ce qui n'est pas possible tout de suite est rangé dans ta boîte à idées pour plus tard.
+Certaines idées ne sont pas possibles dans juego (jouer sur Internet, des jeux qui vont très vite, des photos, du son). Le chef d'atelier te proposera toujours quelque chose qui ressemble à ton idée. Ce qui n'est pas possible tout de suite est gardé de côté pour plus tard.
 
 Quand toute la fiche est cochée, touche « Vérifier et sauvegarder la fiche du jeu » (ou « Vérifier et sauvegarder le style » pour le style). Le bouton reste grisé tant qu'il manque une case.
 
@@ -42,5 +42,5 @@ Touche « Tester mon jeu » : ton jeu s'ouvre dans un nouvel onglet. Réponds en
 - L'onglet « Configuration » modifie les fournisseurs et les réglages, teste l'installation (section « Vérification ») et active l'affichage des détails techniques.
 - Si juego signale qu'un message de l'enfant évoque une détresse, prenez le temps d'en parler avec lui. Juego n'est pas un interlocuteur pour ces sujets.
 - Les projets sont dans `~/Juego/projets/<projet>/` : entrants versionnés, code source du jeu (`source/`, dépôt git avec une étiquette par étape), exécutables (`builds/`), conversations et journal.
-- La boîte à idées (`entrants/idees-plus-tard.md`) garde tout ce que l'enfant a demandé et que juego ne sait pas encore faire.
+- La liste des idées pour plus tard (`entrants/idees-plus-tard.md`) garde tout ce que l'enfant a demandé et que juego ne sait pas encore faire.
 - Le budget de tokens par projet se règle dans la configuration (`llm.maxTokensPerProject`).
