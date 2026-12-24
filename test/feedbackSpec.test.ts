@@ -136,3 +136,21 @@ test("retours : Gardien indisponible pendant la maquette, aucune idée n'est mis
   assert.doesNotMatch(result.kidMessage, /En rouge/);
   assert.ok(!project.readJournal().some((e) => e.kind === "feedbackRejected"));
 });
+
+test("retours : une idée refusée n'est plus montrée à l'Analyste, qui peut la reproposer", async () => {
+  const project = await withProposals([RULE, { id: "p2", kind: "bug", kidText: "Plus tard", change: "-" }]);
+  const wrong = { examples: [{ id: "4", expectedInSpec: "case 3", recomputed: "case 4", matches: false }] };
+  const answer = { markdown: validSpec() };
+  const calls: Array<{ model: string; messages: unknown[] }> = [];
+  const llm = fakeLlm([answer, wrong, answer, wrong, answer, wrong, { proposals: [{ kind: "rule", kidText: "K !", change: "Autre règle." }] }], calls);
+  const guardian = { check: async () => ({ decision: "accept" }) } as never;
+  const workshop = new FeedbackWorkshop({ project, llm, guardian, design: undefined as never });
+
+  await workshop.applyChoices(["p1"]);
+  const { proposals } = await workshop.submit({ smiley: 3, wish: "Autrement" });
+
+  const prompt = JSON.stringify(calls.at(-1)!.messages);
+  assert.match(prompt, /<boite_a_idees>\\n- Plus tard\\n<\/boite_a_idees>/);
+  assert.equal(proposals.length, 1);
+  assert.deepEqual(workshop.readIdeas().map((p) => [p.id, p.change]), [["p2", "-"], ["p3", "Autre règle."]]);
+});

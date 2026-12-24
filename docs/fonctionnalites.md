@@ -4,7 +4,7 @@
 
 L'Interviewer remplit avec l'enfant une fiche de dix cases dérivées de la section 15 de l'architecture : idée, but, déroulement d'un tour, victoire, défaite, façons de jouer, niveaux, secret éventuel, plateau, exemples. Il pose une question à la fois et propose des réponses à toucher. La fiche est visible en direct dans le panneau « Mon jeu » ; une case confirmée par l'enfant est cochée.
 
-Quand une idée sort du périmètre (temps réel, 3D, en ligne, images, sons, indices, argent), l'Interviewer n'oppose pas un simple refus : il propose une alternative proche issue d'un catalogue écrit à la main (course au dé au lieu d'une course en temps réel, deux joueurs sur le même appareil au lieu du jeu en ligne…). Les demandes différées sont rangées dans la boîte à idées pour plus tard.
+Quand une idée sort du périmètre (temps réel, 3D, en ligne, images, sons, indices, argent), l'Interviewer n'oppose pas un simple refus : il propose une alternative proche issue d'un catalogue écrit à la main (course au dé au lieu d'une course en temps réel, deux joueurs sur le même appareil au lieu du jeu en ligne…). Les demandes différées sont gardées de côté pour plus tard.
 
 Quand toutes les cases obligatoires sont confirmées, « Vérifier et sauvegarder la fiche du jeu » (idée) ou « Vérifier et sauvegarder le style » (style), grisé tant que la fiche est incomplète, lance la rédaction. Ce passage est décidé par le code, pas par le LLM.
 
@@ -43,7 +43,7 @@ Voir [l'architecture](architecture.md#flux-de-fabrication-phase-5). Côté enfan
 
 ## Phase 6 — Je teste et j'améliore
 
-Dès que le jeu est prêt, le sondage est affiché. « Tester mon jeu » ouvre sa version web dans un nouvel onglet ; les tests ne se font que sur cette version. Si sa construction échoue sur le code du jeu pendant la fabrication, l'agent reçoit l'erreur et corrige (deux fois au plus) avant d'appeler un adulte ; pour un jeu déjà prêt, un adulte voit la cause et relance la préparation depuis l'écran du jeu en mode parental. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (rangées dans la boîte à idées). L'enfant coche les propositions qu'il veut, ou rouvre le questionnaire avec « Raconter autre chose » ; elles sont intégrées à la spécification et au design versionnés, puis une itération de fabrication démarre seule, et son avancement reste affiché à la station « Je teste et j'améliore ». « Mon jeu est fini ! » clôt le projet, après confirmation.
+Dès que le jeu est prêt, le sondage est affiché. « Tester mon jeu » ouvre sa version web dans un nouvel onglet ; les tests ne se font que sur cette version. Si sa construction échoue sur le code du jeu pendant la fabrication, l'agent reçoit l'erreur et corrige (deux fois au plus) avant d'appeler un adulte ; pour un jeu déjà prêt, un adulte voit la cause et relance la préparation depuis l'écran du jeu en mode parental. Le sondage comprend une échelle de smileys et quatre questions (ce que j'ai adoré, ce qui m'a énervé, ce que je voudrais ajouter, ce qui a bugué). L'Analyste trie les retours en corrections, changements de règles, changements visuels et idées impossibles (gardées de côté dans `entrants/idees-plus-tard.md`). Les autres s'ajoutent à « Ma boîte à idées », qui remplace la fiche du jeu à droite et reste visible. L'enfant y coche jusqu'à 3 idées, ou en supprime avec la corbeille ; les idées cochées sont intégrées à la spécification et au design versionnés, puis une itération de fabrication démarre seule, et son avancement reste affiché à la station « Je teste et j'améliore ». « Mon jeu est fini ! » clôt le projet, après confirmation.
 
 ## Ligne de commande
 
@@ -55,7 +55,7 @@ Dès que le jeu est prêt, le sondage est affiché. « Tester mon jeu » ouvre s
 | `juego creer --nom … --spec … [--design …]` | Crée un projet à partir d'entrants de référence (phases 1 à 4 sautées et tracées) |
 | `juego fabriquer <projet> [--details]` | Lance la phase 5 |
 | `juego jouer <projet>` | Lance la dernière version |
-| `juego retours <projet> --smiley 1-5 [--aime … --agace … --souhait … --bug …]` | Phase 6 : envoie le sondage après une partie et affiche les propositions de l'Analyste (`juego retours <projet>` seul les relit) |
+| `juego retours <projet> --smiley 1-5 [--aime … --agace … --souhait … --bug …]` | Phase 6 : envoie le sondage après une partie et affiche la boîte à idées (`juego retours <projet>` seul la relit) |
 | `juego retours <projet> --choisir p1,p2 [--adulte]` | Valide les améliorations choisies ; relancer ensuite `juego fabriquer` (itération suivante) |
 | `juego reprendre <projet>` | Reprise après intervention d'un adulte |
 | `juego interface [--port 4317] [--sans-navigateur]` | Application dans le navigateur (enfant et espace parent) ; démarre même sans configuration |

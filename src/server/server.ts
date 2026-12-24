@@ -209,8 +209,8 @@ export function startServer(
           if (applied.ok) background(slug, () => f.fabricate(slug));
           return json(res, 200, applied);
         }
-        case "retours/plus-tard":
-          f.feedbackPostpone(slug);
+        case "retours/oublier":
+          f.feedbackForget(slug, String(body.id ?? ""));
           return json(res, 200, { ok: true });
         case "terminer":
           f.finish(slug);

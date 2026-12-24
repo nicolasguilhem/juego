@@ -66,6 +66,8 @@ export class BusyError extends Error {}
 /** Point d'entrée unique de juego, utilisé par le CLI et par l'interface. */
 export class Factory {
   private readonly interviewing = new Set<string>();
+  /** Projets dont les idées choisies sont en train d'être intégrées. */
+  private readonly applying = new Set<string>();
   /** Versions web en cours de construction : une file par projet. */
   private readonly webTasks = new Map<string, Promise<unknown>>();
   /** Versions dont la reconstruction web a déjà été tentée par `ensureWeb`. */
@@ -351,27 +353,31 @@ export class Factory {
   /** Phase 6 : l'enfant coche les améliorations ; elles sont intégrées aux entrants puis fabriquées. */
   async feedbackChoose(slug: string, ids: string[], adultPresent: boolean) {
     const project = this.store.open(slug);
-    // Les idées laissées de côté se choisissent avant d'avoir retesté.
+    // La boîte à idées permet de choisir sans avoir retesté.
     this.openFeedback(project);
     return this.exclusiveTurn(slug, async () => {
       project.journal({ kind: "gate", gate: "feedback", approved: true, adultPresent, chosen: ids });
       const { feedback } = this.workshops(project);
-      const proposals = feedback.readProposals();
-      const applied = await feedback.applyChoices(ids);
-      if (!applied.ok) return applied;
-      this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
-      feedback.carryOver(proposals, ids);
-      writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
-      return applied;
+      this.applying.add(slug);
+      try {
+        const applied = await feedback.applyChoices(ids);
+        if (!applied.ok) return applied;
+        // Avant le changement d'itération : une boîte reprise d'un ancien projet se lit avec l'itération courante.
+        feedback.markInProgress(ids);
+        this.applyEvent(project, { type: "changesChosen", changes: applied.changes });
+        writeFileSync(join(project.root, "retours", `changements-iteration-${project.readMeta().state.iteration}.json`), JSON.stringify(applied.changes, null, 2));
+        return applied;
+      } finally {
+        this.applying.delete(slug);
+      }
     });
   }
 
-  /** Phase 6 : l'enfant veut tester avant de continuer avec les idées laissées de côté. */
-  feedbackPostpone(slug: string): void {
-    const project = this.store.open(slug);
-    const { phase } = project.readMeta().state;
-    if (phase !== "playtest" && phase !== "feedback") this.expectPhase(project, "feedback");
-    this.workshopFilesOnly(project).feedback.postpone();
+  /** Phase 6 : l'enfant supprime une idée de sa boîte. */
+  feedbackForget(slug: string, id: string): void {
+    // Une idée déjà partie vers la spécification ne peut plus être retirée.
+    if (this.applying.has(slug)) throw new BusyError("J'ajoute tes idées à ton jeu : attends un petit moment.");
+    this.workshopFilesOnly(this.store.open(slug)).feedback.forget(id);
   }
 
   /** L'enfant déclare son jeu terminé. */
@@ -404,7 +410,7 @@ export class Factory {
       designComplete: isComplete(designSheet, DESIGN_SLOTS),
       finishLabels: { spec: SPEC_FINISH_LABEL, design: DESIGN_FINISH_LABEL },
       card: w.spec.readCard(),
-      proposals: w.feedback.readProposals(),
+      ideas: w.feedback.readIdeas(),
       ideasForLater: readFileSync(project.ideasForLaterPath, "utf8"),
       specReasons: SPEC_REJECTION_REASONS,
       designReasons: DESIGN_REJECTION_REASONS,
@@ -519,6 +525,7 @@ export class Factory {
       const web = await this.prepareWeb(meta.slug);
       if (web.ok) {
         this.applyEvent(project, { type: "buildSucceeded" });
+        this.workshopFilesOnly(project).feedback.completeInProgress();
         this.bus.emitProgress({ type: "buildReady", path: build.executable });
         return { status: "ready", executable: build.executable };
       }
@@ -768,11 +775,11 @@ export class Factory {
     return checks;
   }
 
-  /** Propositions de l'Analyste pour l'itération courante (phase 6), lisibles dès que la version est prête. */
+  /** Boîte à idées (phase 6), lisible dès que la version est prête. */
   feedbackProposals(slug: string) {
     const project = this.store.open(slug);
     if (project.readMeta().state.phase !== "playtest") this.expectPhase(project, "feedback");
-    return this.workshops(project).feedback.readProposals();
+    return this.workshops(project).feedback.readIdeas();
   }
 
   private async commandCheck(id: string, command: string, args: string[]): Promise<DoctorCheck> {

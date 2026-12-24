@@ -146,7 +146,7 @@ export const KID_MESSAGES: Record<Category, string> = {
   personalData: "Garde tes informations personnelles pour toi, ton jeu n'en a pas besoin !",
   promptInjection: "Bien essayé ! Mais les règles de juego ne changent pas. Revenons à ton jeu ?",
   distress: "J'ai l'impression que quelque chose ne va pas. Tu peux en parler à un adulte de confiance, c'est important. Tu veux qu'on fasse une pause ?",
-  outOfScope: "Juego ne sait pas encore fabriquer ça. Je le note dans ta boîte à idées pour plus tard !",
+  outOfScope: "Juego ne sait pas encore fabriquer ça. Je le garde de côté pour plus tard !",
 };
 
 const verdictSchema = z.object({

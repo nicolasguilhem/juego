@@ -33,7 +33,7 @@ export const ALTERNATIVES_CATALOG = `- Course en temps réel → course au dé o
 - Photos, images de personnages connus → personnages et objets dessinés avec des formes.
 - Tir, combat → bataille navale, lancer de bulles au tour par tour, duel de cartes magiques.
 - Gagner de l'argent, acheter des choses → gagner des étoiles ou des trophées dans la partie.
-- Sons, musique, indices → pas dans cette version : on les note dans la boîte à idées pour plus tard.
+- Sons, musique, indices → pas dans cette version : on les garde de côté pour plus tard.
 - Physique (rebonds, gravité) → déplacements case par case.`;
 
 export function specInterviewPrompt(revisionReason?: string, clarification?: string): string {

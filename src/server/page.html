@@ -134,6 +134,18 @@
   .sheet li[data-status=confirmed] { border-color: var(--done); }
   .sheet li[data-status=empty], .sheet li[data-status=proposed] { border-style: dashed; }
   .sheet li strong { display: block; }
+  .sheet[hidden], .idea-box[hidden] { display: none; }
+  .idea-box { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .idea-box > * { margin: 0; flex-shrink: 0; }
+  .idea-box > .ideas[hidden] { display: none; }
+  .idea-box > .ideas { flex: 1 1 0; min-height: 5rem; overflow-y: auto; list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  .ideas li { display: flex; align-items: center; gap: 0.4rem; border: 2px solid var(--sky); border-radius: var(--radius-small); padding: 0 0.3rem 0 0.7rem; }
+  .ideas li[data-status=progress] { border-style: dashed; border-color: var(--sun-deep); }
+  .ideas label { flex: 1; display: flex; align-items: center; gap: 0.6rem; min-height: 48px; padding-block: 0.3rem; }
+  .ideas input { width: 22px; height: 22px; flex-shrink: 0; }
+  .ideas small { display: block; font-weight: 700; color: var(--ink-soft); }
+  .ideas button { flex-shrink: 0; min-height: 44px; min-width: 44px; padding: 0; background: transparent; color: var(--ink-soft); }
+  .ideas button svg { width: 22px; height: 22px; vertical-align: middle; }
   .card { display: grid; gap: 0.6rem; }
   .card h3 { margin: 0; font-size: 1.6rem; }
   .example { padding: 0.75rem; border-radius: var(--radius-small); background: var(--sky); }
@@ -195,7 +207,7 @@
   .ok-text { color: var(--done); font-weight: 700; }
   button.danger { background: transparent; color: #B3261E; border-color: #B3261E; } @media (prefers-color-scheme: dark) { button.danger { color: #FFB4A9; border-color: #FFB4A9; } }
   .error { color: #B3261E; font-weight: 700; } @media (prefers-color-scheme: dark) { .error { color: #FFB4A9; } }
-  /* Bureau : la page tient dans un seul écran ; seuls le chat et la colonne « Mon jeu » défilent. */
+  /* Bureau : la page tient dans un seul écran ; seuls le chat et la colonne de droite défilent. */
   @media (min-width: 761px) {
     body { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
     .view.visible { flex: 1; min-height: 0; overflow: auto; }
@@ -213,6 +225,7 @@
     #view-play main > section:last-child { display: flex; flex-direction: column; }
     #view-play main > section:last-child > * { flex-shrink: 0; }
     #view-play main > section:last-child > .sheet { flex: 1 1 6rem; min-height: 6rem; overflow-y: auto; margin-bottom: 0.75rem; align-content: start; }
+    #view-play main > section:last-child > .idea-box { flex: 1 1 14rem; min-height: 14rem; }
     .now { margin-bottom: 0.5rem; font-size: 1.3rem; }
     .belt-wrap { padding-top: 0.5rem; }
   }
@@ -297,7 +310,6 @@
       <div class="row-actions"><button class="primary" id="survey-send" type="button">Envoyer mes idées</button></div>
       </div>
       <div class="loader" id="survey-loader" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="survey-loader-text"></span></div>
-      <div id="proposals"></div>
       <p class="error" id="survey-error" role="alert"></p>
     </div>
 
@@ -307,6 +319,13 @@
   <section aria-labelledby="side-title">
     <h2 id="side-title">Mon jeu</h2>
     <ul class="sheet" id="sheet" aria-label="La fiche de mon jeu"></ul>
+    <div class="idea-box" id="idea-box" hidden>
+      <p id="ideas-hint">Coche 3 idées au maximum :</p>
+      <p id="ideas-empty">Raconte-moi ton test pour trouver des idées !</p>
+      <ul class="ideas" id="ideas" aria-labelledby="side-title"></ul>
+      <p class="error" id="ideas-error" role="alert"></p>
+      <button class="primary" id="improve" type="button">Améliorer mon jeu</button>
+    </div>
     <div class="actions" id="actions">
       <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Tester mon jeu</a>
       <p id="play-note" role="status" hidden></p>
@@ -657,68 +676,101 @@
 
   /* Demandes de sondage ou d'amélioration parties d'ici et sans réponse : jeu → tâche. */
   const surveyRequests = new Map();
-  /* Jeu et version pour lesquels l'enfant a rouvert le questionnaire malgré des propositions. */
-  let rephrasing = "";
   /* Jeu et version auxquels appartiennent le texte saisi et le message affiché. */
   let surveyOwner = "";
-  let shownProposals = "";
 
-  /** Un seul des trois à la fois : indicateur d'attente, propositions, ou questionnaire. */
+  function clearSurvey() {
+    for (const id of ["loved", "annoyed", "wish", "bug"]) $(id).value = "";
+    document.querySelectorAll("input[name=smiley]").forEach((i) => { i.checked = false; });
+  }
+
+  /** L'indicateur d'attente ou le questionnaire. */
   function renderSurveyState() {
     if (!snapshot) return;
     const slug = currentSlug();
     const owner = `${slug}:${snapshot.meta.state.iteration}`;
     if (owner !== surveyOwner) {
       surveyOwner = owner;
-      for (const id of ["loved", "annoyed", "wish", "bug"]) $(id).value = "";
-      document.querySelectorAll("input[name=smiley]").forEach((i) => { i.checked = false; });
+      clearSurvey();
       $("survey-error").textContent = "";
     }
     const task = surveyRequests.get(slug) ?? snapshot.task;
     const waiting = task === "survey" ? "J'analyse tes idées…" : task === "apply" ? "J'ajoute tes idées à ton jeu, ça prend un petit moment…" : "";
     $("survey-loader-text").textContent = waiting;
     $("survey-loader").classList.toggle("visible", Boolean(waiting));
-    const proposals = snapshot.proposals;
-    const form = proposals.length === 0 || rephrasing === owner;
-    $("survey-form").hidden = Boolean(waiting) || !form;
-    $("proposals").hidden = Boolean(waiting) || form;
-    // Redessiner à chaque rafraîchissement décocherait les cases.
-    const key = owner + JSON.stringify(proposals);
-    if (key === shownProposals) return;
-    shownProposals = key;
-    const box = $("proposals");
-    box.innerHTML = "";
-    if (proposals.length === 0) return;
-    const leftover = proposals.some((prop) => prop.leftover);
-    const p = document.createElement("p");
-    p.textContent = leftover
-      ? "Avant de retester : il reste des idées de côté. On continue avec elles ? Coches-en 3 au maximum :"
-      : "Voici ce que je te propose. Coche 3 idées au maximum :";
-    box.appendChild(p);
-    const choices = document.createElement("div"); choices.className = "choices";
-    for (const prop of proposals) {
+    $("survey-form").hidden = Boolean(waiting);
+    renderIdeas();
+  }
+
+  const TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+
+  /* Cases cochées, gardées d'un rafraîchissement à l'autre : elles appartiennent à un seul jeu. */
+  const checkedIdeas = new Set();
+  let ideasOwner = "";
+  let shownIdeas = "";
+
+  /** La boîte à idées remplace la fiche à la station « Je teste et j'améliore ». */
+  function renderIdeas() {
+    const project = currentProject();
+    const shown = Boolean(snapshot && project && !creating && project.station === "test");
+    $("idea-box").hidden = !shown;
+    $("sheet").hidden = shown;
+    $("side-title").textContent = shown ? "Ma boîte à idées" : "Mon jeu";
+    if (!shown) return;
+    const slug = currentSlug();
+    if (slug !== ideasOwner) { ideasOwner = slug; checkedIdeas.clear(); $("ideas-error").textContent = ""; }
+    const ideas = snapshot.ideas;
+    const task = surveyRequests.get(slug) ?? snapshot.task;
+    // Le serveur refuse toute demande sur un jeu occupé : ni choix ni suppression pendant ce temps.
+    const busy = Boolean(task || project.running);
+    const testing = ["playtest", "feedback"].includes(snapshot.meta.state.phase);
+    const ready = testing && !busy;
+    for (const id of checkedIdeas) if (!ideas.some((i) => i.id === id && !i.inProgress)) checkedIdeas.delete(id);
+    $("ideas-empty").hidden = !testing || ideas.length > 0;
+    $("ideas").hidden = ideas.length === 0;
+    $("ideas-hint").hidden = !ready || ideas.length === 0;
+    $("improve").hidden = !testing || ideas.length === 0;
+    $("improve").disabled = !ready || checkedIdeas.size === 0;
+    // Redessiner à chaque rafraîchissement déplacerait le focus et le défilement.
+    const key = JSON.stringify([slug, ideas, ready, busy, [...checkedIdeas]]);
+    if (key === shownIdeas) return;
+    shownIdeas = key;
+    const focused = document.activeElement?.closest("#ideas") ? document.activeElement.dataset.key : null;
+    $("ideas").replaceChildren(...ideas.map((idea) => {
+      const li = document.createElement("li");
+      if (idea.inProgress) li.dataset.status = "progress";
       const label = document.createElement("label");
-      label.innerHTML = `<input type="checkbox" value="${prop.id}"><span></span>`;
-      label.querySelector("span").textContent = prop.kidText;
-      choices.appendChild(label);
-    }
-    // Trois cases cochées : les autres se grisent jusqu'à ce qu'on en décoche une.
-    choices.addEventListener("change", () => {
-      const full = choices.querySelectorAll("input:checked").length >= 3;
-      for (const input of choices.querySelectorAll("input")) input.disabled = full && !input.checked;
-    });
-    box.appendChild(choices);
-    const b = document.createElement("button"); b.type = "button"; b.className = "primary"; b.textContent = "Améliorer mon jeu";
-    b.addEventListener("click", chooseProposals);
-    box.appendChild(b);
-    if (leftover) {
-      const later = document.createElement("button"); later.type = "button"; later.className = "secondary"; later.textContent = "Non, je teste d'abord";
-      later.addEventListener("click", postponeProposals);
-      box.appendChild(later);
-    }
-    const other = document.createElement("button"); other.type = "button"; other.className = "secondary"; other.textContent = "Raconter autre chose";
-    other.addEventListener("click", () => { rephrasing = surveyOwner; $("survey-error").textContent = ""; renderSurveyState(); });
-    box.appendChild(other);
+      const box = document.createElement("input");
+      box.type = "checkbox"; box.value = idea.id; box.dataset.key = `check-${idea.id}`;
+      box.checked = Boolean(idea.inProgress) || checkedIdeas.has(idea.id);
+      // Trois cases cochées : les autres se grisent jusqu'à ce qu'on en décoche une.
+      box.disabled = !ready || Boolean(idea.inProgress) || (checkedIdeas.size >= 3 && !box.checked);
+      box.addEventListener("change", () => {
+        if (box.checked) checkedIdeas.add(idea.id); else checkedIdeas.delete(idea.id);
+        $("ideas-error").textContent = "";
+        renderIdeas();
+      });
+      const text = document.createElement("span"); text.textContent = idea.kidText;
+      if (idea.inProgress) { const note = document.createElement("small"); note.textContent = "en cours"; text.appendChild(note); }
+      label.append(box, text);
+      const trash = document.createElement("button");
+      trash.type = "button"; trash.innerHTML = TRASH; trash.dataset.key = `trash-${idea.id}`;
+      trash.title = "Oublier cette idée"; trash.setAttribute("aria-label", `Oublier l'idée : ${idea.kidText}`);
+      trash.disabled = busy || Boolean(idea.inProgress);
+      trash.addEventListener("click", () => forgetIdea(idea));
+      li.append(label, trash);
+      return li;
+    }));
+    if (focused) $("ideas").querySelector(`[data-key="${focused}"]`)?.focus();
+  }
+
+  async function forgetIdea(idea) {
+    if (!confirm(`Oublier cette idée ?\n\n« ${idea.kidText} »`)) return;
+    const slug = currentSlug();
+    $("ideas-error").textContent = "";
+    try { await api(`/api/projets/${encodeURIComponent(slug)}/retours/oublier`, { id: idea.id }); }
+    catch (e) { $("ideas-error").textContent = e.message; }
+    await refresh();
   }
 
   function renderActions(project) {
@@ -772,12 +824,10 @@
   /* « Tester mon jeu » ouvre la version web, seulement quand elle correspond à la dernière version. */
   function renderPlay(info, phase) {
     const testable = ["playtest", "feedback", "done"].includes(phase);
-    // Les idées laissées de côté se proposent avant de retester.
-    const pendingIdeas = ["playtest", "feedback"].includes(phase) && info.proposals.some((p) => p.leftover);
-    const url = testable && !pendingIdeas && !info.webOutdated ? info.webUrl : undefined;
+    const url = testable && !info.webOutdated ? info.webUrl : undefined;
     $("play").hidden = !url;
     if (url) $("play").href = url; else $("play").removeAttribute("href");
-    $("play-note").hidden = !testable || pendingIdeas || Boolean(url);
+    $("play-note").hidden = !testable || Boolean(url);
     $("play-note").textContent = info.webBuilding ? "Je prépare ton jeu à tester…" : "Je ne peux pas ouvrir ton jeu pour le test. Appelle un adulte !";
   }
 
@@ -792,7 +842,7 @@
     updateHeader();
     renderGameParent();
     $("play").hidden = true; $("play-note").hidden = true;
-    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; followDraft([]); renderSheet(); return; }
+    if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; followDraft([]); renderSheet(); renderIdeas(); return; }
     // Une étape arrivée pendant la lecture rend l'instantané périmé : on le relit.
     let fresh, seen;
     do {
@@ -805,9 +855,7 @@
     loadFeed(project.slug, project.running).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderPlay(snapshot, phase);
-    // Ne pas inviter à tester tant que les idées laissées de côté attendent une réponse.
-    $("now").textContent = ["playtest", "feedback"].includes(phase) && snapshot.proposals.some((p) => p.leftover) ? "Ta nouvelle version est prête !"
-      : phase !== "implementing" ? NOW[phase] ?? ""
+    $("now").textContent = phase !== "implementing" ? NOW[phase] ?? ""
       : project.running ? making()
       : project.iteration > 1 ? "L'amélioration de ton jeu s'est arrêtée. Il faut la reprendre !"
       : NOW.implementing;
@@ -822,6 +870,7 @@
     else show("panel-feed");
     snapshot.sheet = sheetFor(phase);
     renderSheet(phase);
+    renderIdeas();
     updateDraftButton();
     scrollChatToBottom();
   }
@@ -928,39 +977,37 @@
     let message = "";
     try {
       const result = await api(`/api/projets/${encodeURIComponent(slug)}/retours/sondage`, { survey });
-      if (result.proposals.length) rephrasing = "";
-      const later = result.ideasForLater?.length ? "J'ai rangé certaines idées dans ta boîte à idées pour plus tard !" : "";
-      message = result.kidMessage ?? (result.proposals.length ? later : later || "Je n'ai rien trouvé à changer. Raconte-moi autre chose !");
+      const added = result.proposals.length;
+      const later = result.ideasForLater?.length ? "Certaines idées sont trop difficiles pour l'instant : je les ai gardées de côté." : "";
+      message = result.kidMessage ?? (added ? later : later || "Je n'ai pas trouvé de nouvelle idée. Raconte-moi autre chose !");
+      // Envoi réussi : le questionnaire repart à vide.
+      if ((added || later) && slug === currentSlug()) clearSurvey();
     } catch (e) { message = e.message; }
     await finishSurveyRequest(slug, message);
   }
 
-  async function postponeProposals() {
-    try { await api(`/api/projets/${encodeURIComponent(currentSlug())}/retours/plus-tard`, {}); }
-    catch (e) { $("survey-error").textContent = e.message; }
-    await refresh();
-  }
-
-  function chooseProposals() {
+  function chooseIdeas() {
     const slug = currentSlug();
     if (surveyRequests.has(slug)) return;
-    const ids = [...document.querySelectorAll("#proposals input:checked")].map((i) => i.value);
-    if (ids.length === 0) { $("survey-error").textContent = "Coche au moins une idée."; return; }
+    const ids = [...checkedIdeas];
+    if (ids.length === 0) return;
+    $("ideas-error").textContent = "";
     $("survey-error").textContent = "";
     surveyRequests.set(slug, "apply");
     renderSurveyState();
     api(`/api/projets/${encodeURIComponent(slug)}/retours/choix`, { ids })
       .then((result) => (result.ok ? "" : result.kidMessage), (e) => e.message)
-      .then((message) => finishSurveyRequest(slug, message));
+      .then((message) => finishSurveyRequest(slug, message, "ideas-error"));
   }
 
   /* L'indicateur reste affiché jusqu'à ce que la page connaisse le résultat. */
-  async function finishSurveyRequest(slug, message) {
+  async function finishSurveyRequest(slug, message, target = "survey-error") {
     try { await refresh(); } catch (e) { /* le prochain tour rafraîchira */ }
     surveyRequests.delete(slug);
     if (slug !== currentSlug()) return;
     if (snapshot && ["playtest", "feedback"].includes(snapshot.meta.state.phase)) renderSurveyState();
-    $("survey-error").textContent = message;
+    renderIdeas();
+    $(target).textContent = message;
   }
 
   function addFeed(text, tech, kind) {
@@ -1037,6 +1084,7 @@
   $("reason-cancel").addEventListener("click", () => $("reason-dialog").close());
   $("survey-send").addEventListener("click", sendSurvey);
   $("build").addEventListener("click", async () => { $("adult").classList.remove("visible"); await api(`/api/projets/${encodeURIComponent(currentSlug())}/fabriquer`, {}); refresh(); });
+  $("improve").addEventListener("click", chooseIdeas);
   $("finish").addEventListener("click", async () => { if (!confirm("Ton jeu est vraiment fini ? Tu ne pourras plus l'améliorer.")) return; await api(`/api/projets/${encodeURIComponent(currentSlug())}/terminer`, {}); refresh(); });
   $("new-create").addEventListener("click", async () => {
     $("new-error").textContent = "";

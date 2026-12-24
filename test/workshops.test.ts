@@ -231,6 +231,27 @@ test("retours : les idées impossibles vont dans la boîte à idées, les autres
   assert.match(readFileSync(project.ideasForLaterPath, "utf8"), /en ligne/);
 });
 
+test("retours : la boîte à idées cumule les envois, sans doublon ni identifiant réutilisé", async () => {
+  const project = await newProject(true);
+  const sent: string[] = [];
+  const idea = (kidText: string) => ({ kind: "bug", kidText, change: kidText });
+  const answers = [[idea("Un bouton rejouer"), idea("Un niveau facile")], [idea("un bouton rejouer !"), idea("Des étoiles")]];
+  const llm = fakeLlm([]);
+  llm.chatJson = async (_role, messages) => {
+    sent.push(messages.at(-1)!.content as string);
+    return { proposals: answers.shift() } as never;
+  };
+  const guardian = new Guardian();
+  guardian.check = async () => ({ decision: "accept", source: "model" }) as never;
+  const feedback = new FeedbackWorkshop({ project, llm, guardian, design: new DesignWorkshop({ project, llm, guardian }) });
+  await feedback.submit({ smiley: 4 });
+  feedback.forget("p2");
+  const second = await feedback.submit({ smiley: 4 });
+  assert.deepEqual(second.proposals.map((p) => p.id), ["p3"]);
+  assert.deepEqual(feedback.readIdeas().map((p) => [p.id, p.kidText]), [["p1", "Un bouton rejouer"], ["p3", "Des étoiles"]]);
+  assert.match(sent[1]!, /<boite_a_idees>\n- Un bouton rejouer\n<\/boite_a_idees>/);
+});
+
 test("retours : un plantage d'avant la dernière construction n'est plus envoyé à l'Analyste", async () => {
   const project = await newProject(true);
   const sent: string[] = [];

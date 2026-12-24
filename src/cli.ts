@@ -66,12 +66,12 @@ function printProgress(details: boolean) {
   };
 }
 
-function printProposals(proposals: Array<{ id: string; kind: string; kidText: string }>): void {
+function printProposals(proposals: Array<{ id: string; kind: string; kidText: string; inProgress?: boolean }>): void {
   if (proposals.length === 0) {
-    console.log("Aucune proposition. Envoie d'abord le sondage (--smiley, --aime, --agace, --souhait, --bug).");
+    console.log("La boîte à idées est vide. Envoie d'abord le sondage (--smiley, --aime, --agace, --souhait, --bug).");
     return;
   }
-  for (const p of proposals) console.log(`${p.id.padEnd(4)} [${p.kind}] ${p.kidText}`);
+  for (const p of proposals) console.log(`${p.id.padEnd(4)} [${p.kind}] ${p.kidText}${p.inProgress ? " (en cours)" : ""}`);
   console.log("\nChoisis (3 au maximum) avec : juego retours <projet> --choisir p1,p2 [--adulte]");
 }
 
@@ -189,8 +189,6 @@ async function main(argv: string[]): Promise<number> {
         }
         for (const change of applied.changes) console.log(`OK  ${change}`);
         console.log("\nChangements enregistrés. Lance « juego fabriquer » pour les intégrer.");
-        if (factory.readSnapshot(target).proposals.some((p) => p.leftover))
-          console.log("Des idées restent de côté : après la fabrication, « juego retours » les propose à nouveau.");
         return 0;
       }
       if (values.smiley !== undefined) {
@@ -205,8 +203,8 @@ async function main(argv: string[]): Promise<number> {
           console.log(result.kidMessage);
           return 1;
         }
-        printProposals(result.proposals);
-        for (const idea of result.ideasForLater) console.log(`Boîte à idées : ${idea}`);
+        printProposals(factory.feedbackProposals(target));
+        for (const idea of result.ideasForLater) console.log(`Gardé pour plus tard : ${idea}`);
         return 0;
       }
       printProposals(factory.feedbackProposals(target));
