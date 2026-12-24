@@ -43,7 +43,7 @@ export type IterationOutcome = { ok: true } | { ok: false; failedStep: string; r
 
 type AttemptResult =
   | { ok: true; commit: string }
-  | { ok: false; feedback: string; fromReview?: true; progressed?: boolean; clarification?: true; fatal?: true };
+  | { ok: false; feedback: string; fromReview?: true; progressed?: boolean; clarification?: true; fatal?: true; coverageOnly?: boolean };
 
 const QUARANTINE = "quarantaine";
 
@@ -57,6 +57,9 @@ const sameQuestion = (a: string, b: string) => a.toLowerCase().replace(/\s+/g, "
 
 /** Branche qui garde le dernier travail sans violation d'une étape relue. */
 export const draftBranch = (stepId: string) => `brouillon/${stepId}`;
+
+/** Branche qui garde un travail auquel il ne manque que des tests. */
+export const coverageBranch = (stepId: string) => `couverture/${stepId}`;
 
 /** Fichiers hors lib/ et test/ que les outils Flutter réécrivent seuls (en plus du dossier de la plateforme hôte). */
 export const GENERATED_ARTIFACTS = ["pubspec.lock", "analysis_options.yaml"];
@@ -113,8 +116,18 @@ export class Fabrication {
   }
 
   private restoredNote = "";
+  /** Le travail à compléter n'a pas pu être replacé dans la sandbox : l'essai est reparti sans lui. */
+  private completionLost = false;
 
   async runStep(step: PlanStep): Promise<StepOutcome> {
+    try {
+      return await this.runAttempts(step);
+    } finally {
+      await this.project.sourceGit.deleteBranch(coverageBranch(step.id)).catch(() => undefined);
+    }
+  }
+
+  private async runAttempts(step: PlanStep): Promise<StepOutcome> {
     const openPoints = (): string[] =>
       PointLedger.load(this.project, step.id)
         .open()
@@ -129,16 +142,23 @@ export class Fabrication {
     let discarded = false;
     const reports: string[] = [];
     let infraRetries = 0;
+    // Couverture seule en défaut : les essais suivants complètent le travail gardé, sans le refaire.
+    let completion: { missing: string; tries: number; tier: Tier } | undefined;
+    let completions = 0;
     const unresolvedBlock = (): string[] =>
       openPoints().length > 0 ? [`Points de relecture de conformité non résolus à la fin :\n${reviewPoints(openPoints())}`] : [];
-    for (let attempt = 1; failures < max && attempt <= cap; attempt++) {
+    // Les compléments s'ajoutent au plafond, y compris celui qui est programmé et pas encore lancé.
+    const ceiling = () => cap + completions + (completion ? 1 : 0);
+    for (let attempt = 1; failures < max && attempt <= ceiling(); attempt++) {
       attempts = attempt;
       this.restoredNote = "";
-      this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: Math.min(cap, attempt + max - failures - 1) });
-      const tier = this.tierFor(step, attempt);
+      this.completionLost = false;
+      this.deps.bus.emitProgress({ type: "attempt", stepId: step.id, attempt, maxAttempts: Math.min(ceiling(), attempt + max - failures - 1) });
+      // Un complément garde le niveau qui a produit le travail ; les compléments ne comptent pas pour l'escalade.
+      const tier = completion?.tier ?? this.tierFor(step, attempt - completions);
       let result: AttemptResult;
       try {
-        result = await this.attempt(step, attempt, tier, feedback, discarded);
+        result = await this.attempt(step, attempt, tier, feedback, discarded, completion?.missing);
       } catch (error) {
         // Rien n'a été tenté : le dépôt du jeu doit d'abord être remis en état.
         if (error instanceof DirtyRepoError) {
@@ -181,6 +201,32 @@ export class Fabrication {
         this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
         return { ok: false, attempts: attempt, report: finalReport(result.feedback, reports, unresolvedBlock()) };
       }
+      // Parti sans le travail gardé, l'essai compte comme un essai ordinaire.
+      if (this.completionLost) completion = undefined;
+      if (completion) {
+        completion.tries++;
+        completions++;
+      }
+      const limit = this.deps.config.pipeline.maxCoverageAttempts;
+      if ((completion || result.coverageOnly) && (completion?.tries ?? 0) < limit) {
+        completion = { missing: result.coverageOnly ? result.feedback : completion!.missing, tries: completion?.tries ?? 0, tier };
+        feedback = result.coverageOnly ? "" : `Ton dernier complément a été refusé et n'est pas dans le dépôt. Évite ces problèmes :\n${result.feedback}`;
+        if (this.restoredNote) feedback += `${feedback ? "\n\n" : ""}${this.restoredNote}`;
+        reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
+        const kind = result.coverageOnly ? "coverageIncomplete" : "attemptRejected";
+        this.project.journal({ kind, step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
+        this.deps.bus.emitProgress({
+          type: "checkResult",
+          stepId: step.id,
+          ok: false,
+          kidMessage: result.coverageOnly ? CHECK_MESSAGES.coverage : CHECK_MESSAGES.rejected,
+          details: result.feedback.split("\n").slice(0, 20),
+        });
+        continue;
+      }
+      // Compléments épuisés : l'échec compte et le prochain essai repart de main.
+      const abandoned = completion !== undefined && !result.fromReview;
+      completion = undefined;
       if (!result.progressed) failures++;
       discarded = !result.fromReview;
       // Un rejet hors relecture ne doit pas faire oublier les points de relecture encore non corrigés.
@@ -188,6 +234,7 @@ export class Fabrication {
         !result.fromReview && openPoints().length > 0
           ? `${result.feedback}\n\nPoints relevés par la relecture à une tentative précédente (non revérifiés depuis, à garder en tête) :\n${reviewPoints(openPoints())}`
           : result.feedback;
+      if (abandoned) feedback = `Le travail que tu complétais est abandonné et n'est plus dans le dépôt : réimplémente tout ce qui manque pour l'étape, tests compris.\n${feedback}`;
       if (this.restoredNote) feedback += `\n\n${this.restoredNote}`;
       reports.push(`Tentative ${attempt} (${tier}) :\n${result.feedback}`);
       this.project.journal({ kind: "attemptRejected", step: step.id, attempt, tier, feedback: result.feedback.slice(0, 4000) });
@@ -215,6 +262,7 @@ export class Fabrication {
     tier: Tier,
     feedback: string,
     discarded: boolean,
+    missingCoverage?: string,
   ): Promise<AttemptResult> {
     const { sbx, agent, bus } = this.deps;
     const git = this.project.sourceGit;
@@ -242,14 +290,20 @@ export class Fabrication {
         }),
         inputs: this.collectInputs(),
       });
-      const resumed = step.reviewTestsAgainstSpec ? await this.restoreDraft(step, base, agentBox) : false;
+      const completing = missingCoverage !== undefined && (await this.restoreDraft(step, coverageBranch(step.id), base, agentBox));
+      this.completionLost = missingCoverage !== undefined && !completing;
+      const resumed = step.reviewTestsAgainstSpec ? await this.restoreDraft(step, draftBranch(step.id), base, agentBox) : false;
       const intro = !resumed
         ? "Ta tentative précédente a été refusée par les contrôles de juego. Corrige ces problèmes :"
         : discarded
           ? "Le dépôt contient ton dernier travail accepté par les contrôles : ne le réécris pas. Ta dernière tentative a été refusée et n'y est pas. Repars du dépôt en évitant ces problèmes :"
           : "Ton travail précédent est déjà dans le dépôt : ne le réécris pas. Corrige uniquement les points suivants, sans toucher au reste :";
-      const prompt = feedback
-        ? `${step.prompt}\n\n${intro}\n${feedback}`
+      const prompt = completing
+        ? `${step.prompt}\n\n${completionPrompt(missingCoverage, feedback)}`
+        : missingCoverage !== undefined
+          ? `${step.prompt}\n\n${lostCompletionPrompt(missingCoverage, feedback)}`
+        : feedback
+          ? `${step.prompt}\n\n${intro}\n${feedback}`
         : resumed
           ? `${step.prompt}\n\nTon travail précédent est déjà dans le dépôt : complète-le sans le réécrire.`
           : step.prompt;
@@ -335,7 +389,11 @@ export class Fabrication {
         testsOk: verification.testsOk,
         coverage: verification.coverage?.percent,
       });
-      if (!verification.ok) return { ok: false, feedback: verification.failures.join("\n\n") };
+      if (!verification.ok) {
+        const coverageOnly = verification.coverageOnly === true;
+        if (coverageOnly) await git.git(["branch", "-f", coverageBranch(step.id), candidate]);
+        return { ok: false, feedback: verification.failures.join("\n\n"), coverageOnly };
+      }
 
       // Travail accepté par tous les contrôles : le prochain essai repartira de lui. main et les verrous ne bougent pas.
       if (step.reviewTestsAgainstSpec) await git.git(["branch", "-f", draftBranch(step.id), candidate]);
@@ -490,9 +548,8 @@ export class Fabrication {
   }
 
   /** Replace dans la sandbox le travail gardé, s'il part toujours de main. */
-  private async restoreDraft(step: PlanStep, base: string, agentBox: string): Promise<boolean> {
+  private async restoreDraft(step: PlanStep, branch: string, base: string, agentBox: string): Promise<boolean> {
     const git = this.project.sourceGit;
-    const branch = draftBranch(step.id);
     if (!(await git.isAncestor(base, branch))) return false;
     const patch = await git.git(["diff", "--binary", "--no-renames", base, branch]);
     if (patch === "") return false;
@@ -540,6 +597,23 @@ export class Fabrication {
     const log = await this.deps.sbx.policyLog().catch(() => ({ allowed: [], blocked: [] }));
     if (log.blocked.length > 0) this.project.journal({ kind: "networkBlocked", step: stepId, blocked: log.blocked.slice(0, 50) });
   }
+}
+
+function completionPrompt(missing: string, lastRejection: string): string {
+  const parts = [
+    `Le travail demandé ci-dessus est DÉJÀ dans le dépôt et passe l'analyse et les tests : ne le réécris pas. Il ne manque que la couverture de tests :\n${missing}`,
+    "Ajoute uniquement, dans test/, les tests qui exécutent les lignes listées (dans un nouveau fichier si les tests existants sont verrouillés). Ne modifie lib/core que pour supprimer une ligne réellement inatteignable, sans changer les règles.",
+  ];
+  if (lastRejection) parts.push(lastRejection);
+  return parts.join("\n\n");
+}
+
+function lostCompletionPrompt(missing: string, lastRejection: string): string {
+  const parts = [
+    `Ton travail précédent n'a pas pu être replacé dans le dépôt : réalise toute l'étape, avec des tests qui couvrent tout lib/core. Voici ce qui manquait à ce travail (les numéros de ligne s'y rapportent) :\n${missing}`,
+  ];
+  if (lastRejection) parts.push(lastRejection);
+  return parts.join("\n\n");
 }
 
 /** Verrou d'un dépôt git ; les noms sont stables quelle que soit la langue de git. */

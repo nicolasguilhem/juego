@@ -67,6 +67,8 @@ export const configSchema = z.object({
   pipeline: z
     .object({
       maxAttemptsPerStep: z.number().int().min(1).max(10).default(4),
+      /** Essais pour ajouter les seuls tests manquants avant de compter un échec ; 0 pour désactiver. */
+      maxCoverageAttempts: z.number().int().min(0).max(5).default(2),
       /** Nombre d'échecs au niveau standard avant de passer au frontier pour une correction. */
       escalateAfter: z.number().int().min(1).default(1),
       /** Nouvelles tentatives automatiques après une erreur d'infrastructure (sbx, git…), distinctes des refus des contrôles. */

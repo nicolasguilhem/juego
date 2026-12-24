@@ -22,3 +22,10 @@ test("critère de couverture : les manques sont décrits pour l'agent", () => {
   assert.equal(result.ok, false);
   assert.match(result.failures.join(), /lignes 2/);
 });
+
+test("toutes les lignes non couvertes sont listées", () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `DA:${i + 1},0`).join("\n");
+  const stdout = `@@PUB=0\n@@ANALYZE=0\n@@TEST=0\n@@PUB_LOG\n@@ANALYZE_LOG\n@@TEST_LOG\n@@LCOV\nSF:lib/core/a.dart\n${lines}\nend_of_record\n@@END`;
+  const result = evaluate(parseVerifyOutput(stdout), { analyze: true, tests: "pass", coreCoverage: 100 }, ["lib/core/a.dart"]);
+  assert.match(result.failures.join(), /, 40\)/);
+});

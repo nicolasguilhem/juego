@@ -12,6 +12,8 @@ export interface VerifyResult {
   analyzeOk: boolean;
   testsOk: boolean;
   coverage?: CoverageVerdict;
+  /** Tout le reste a réussi : le travail est bon, il ne manque que des tests. */
+  coverageOnly?: boolean;
   /** Raisons d'échec, renvoyées telles quelles à l'agent pour la tentative suivante. */
   failures: string[];
   analyzeLog: string;
@@ -74,7 +76,7 @@ export function evaluate(parsed: ReturnType<typeof parseVerifyOutput>, criteria:
   if (criteria.coreCoverage !== undefined) {
     coverage = coreCoverage(parseLcov(parsed.lcov), coreFiles, criteria.coreCoverage);
     if (!coverage.ok) {
-      const missing = coverage.missing.map((m) => `${m.path}${m.lines.length ? ` (lignes ${m.lines.slice(0, 15).join(", ")})` : " (jamais chargé par un test)"}`);
+      const missing = coverage.missing.map((m) => `${m.path}${m.lines.length ? ` (lignes ${m.lines.join(", ")})` : " (jamais chargé par un test)"}`);
       failures.push(`Couverture de lib/core insuffisante : ${coverage.percent.toFixed(1)} % (objectif ${criteria.coreCoverage} %).\n${missing.join("\n")}`);
     }
   }
@@ -84,6 +86,7 @@ export function evaluate(parsed: ReturnType<typeof parseVerifyOutput>, criteria:
     analyzeOk,
     testsOk,
     coverage,
+    coverageOnly: pubOk && analyzeOk && testsOk && coverage?.ok === false,
     failures,
     analyzeLog: parsed.analyzeLog,
     testLog: parsed.testLog,
