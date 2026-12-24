@@ -16,7 +16,6 @@ export const PHASES = [
   "needsAdult",
   "playtest",
   "feedback",
-  "done",
 ] as const;
 
 export type Phase = (typeof PHASES)[number];
@@ -34,8 +33,7 @@ export type FactoryEvent =
   | { type: "clarificationNeeded" }
   | { type: "clarificationsAnswered" }
   | { type: "playtestFinished" }
-  | { type: "changesChosen"; changes: string[] }
-  | { type: "gameFinished" };
+  | { type: "changesChosen"; changes: string[] };
 
 export interface FactoryState {
   readonly phase: Phase;
@@ -111,9 +109,6 @@ function nextState(s: FactoryState, e: FactoryEvent): FactoryState | undefined {
     case "feedback":
       if (e.type === "changesChosen" && e.changes.length > 0)
         return { ...s, phase: "implementing", iteration: s.iteration + 1, lastReason: undefined };
-      if (e.type === "gameFinished") return { ...s, phase: "done" };
-      return undefined;
-    case "done":
       return undefined;
   }
 }
@@ -125,7 +120,7 @@ export const STATIONS: ReadonlyArray<{ id: string; label: string; phases: Phase[
   { id: "style", label: "Mon style", phases: ["designInterview"] },
   { id: "valide-style", label: "Je valide", phases: ["designGate"] },
   { id: "fabrication", label: "Fabrication", phases: ["implementing", "buildClarification", "needsAdult"] },
-  { id: "test", label: "Je teste et j'améliore", phases: ["playtest", "feedback", "done"] },
+  { id: "test", label: "Je teste et j'améliore", phases: ["playtest", "feedback"] },
 ];
 
 /**

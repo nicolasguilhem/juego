@@ -131,9 +131,11 @@ export function startServer(
       if (req.method === "GET" && url.pathname === "/api/projets") {
         if (!factory) return json(res, 200, { stations: STATIONS, projects: [], configured: false });
         const projects = factory.store.list().map((slug) => {
+          // La liste n'en met qu'un en file à la fois ; relue régulièrement, elle passe ensuite au suivant.
+          if (gamesListening && !need().isPreparingWeb()) need().ensureWeb(slug);
           const meta = need().store.open(slug).readMeta();
           const last = meta.builds[meta.builds.length - 1];
-          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase, meta.state.iteration), iteration: meta.state.iteration, running: running.has(slug), webBuilding: factory!.isPreparingWeb(slug), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
+          return { slug, name: meta.name, phase: meta.state.phase, station: stationOf(meta.state.phase, meta.state.iteration), iteration: meta.state.iteration, running: running.has(slug), ...webInfo(slug, req), lastBuild: last ? { iteration: last.iteration, createdAt: last.createdAt } : null };
         });
         return json(res, 200, { stations: STATIONS, projects, configured: true });
       }
@@ -212,9 +214,6 @@ export function startServer(
         case "retours/oublier":
           f.feedbackForget(slug, String(body.id ?? ""));
           return json(res, 200, { ok: true });
-        case "terminer":
-          f.finish(slug);
-          return json(res, 200, { ok: true });
         default:
           return send(res, 404, "Introuvable");
       }
@@ -247,7 +246,9 @@ export function startServer(
       case "config":
         return { body: { path: configPath, exists: existsSync(configPath), config: readRawConfig(configPath), keys: keyStatus(), roles: ROLE_TIERS } };
       case "config/enregistrer": {
-        if (running.size > 0 || factory?.isPreparingWeb()) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
+        if (running.size > 0) throw new HttpError(409, "Juego travaille : attends la fin de la fabrication.");
+        // Ces constructions démarrent aussi toutes seules, sans fabrication en cours.
+        if (factory?.isPreparingWeb()) throw new HttpError(409, "Une version web se prépare : attends qu'elle soit finie.");
         const config = saveConfig(body.config, configPath);
         useFactory(createFactory(config));
         return { body: { ok: true, keys: keyStatus() } };
@@ -309,7 +310,7 @@ export function startServer(
     const version = factory.webVersion(slug);
     if (!version) return { webBuilding };
     const asked = String(req.headers.host).split(":")[0]!;
-    return { webBuilding, webUrl: `http://${asked}:${gamesPort}/${slug}/`, webOutdated: !version.latest };
+    return { webBuilding, webUrl: `http://${asked}:${gamesPort}/${slug}/`, webOutdated: !version.latest, webIteration: version.iteration };
   }
 
   return new Promise((resolve) => {

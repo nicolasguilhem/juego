@@ -67,7 +67,6 @@ stateDiagram-v2
   buildClarification --> implementing: clarificationsAnswered
   playtest --> feedback: playtestFinished
   feedback --> implementing: changesChosen (itération + 1)
-  feedback --> done: gameFinished
 ```
 
 Un événement non accepté dans la phase courante est refusé explicitement, sans modifier l'état (`src/domain/factoryState.ts`). L'état est persisté dans `projet.json` après chaque transition : juego reprend exactement où il s'était arrêté.

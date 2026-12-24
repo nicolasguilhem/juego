@@ -68,8 +68,10 @@ export class Factory {
   private readonly interviewing = new Set<string>();
   /** Projets dont les idées choisies sont en train d'être intégrées. */
   private readonly applying = new Set<string>();
-  /** Versions web en cours de construction : une file par projet. */
+  /** Versions web en construction ou en attente : la dernière demande de chaque projet. */
   private readonly webTasks = new Map<string, Promise<unknown>>();
+  /** File unique des constructions web : une seule à la fois, tous projets confondus. */
+  private webQueue: Promise<unknown> = Promise.resolve();
   /** Versions dont la reconstruction web a déjà été tentée par `ensureWeb`. */
   private readonly webAttempts = new Set<string>();
   /** Étapes déjà franchies par la rédaction en cours, par projet : une page rechargée les retrouve. */
@@ -380,13 +382,6 @@ export class Factory {
     this.workshopFilesOnly(this.store.open(slug)).feedback.forget(id);
   }
 
-  /** L'enfant déclare son jeu terminé. */
-  finish(slug: string): void {
-    const project = this.store.open(slug);
-    this.openFeedback(project);
-    this.applyEvent(project, { type: "gameFinished" });
-  }
-
   readSnapshot(slug: string) {
     const project = this.store.open(slug);
     const meta = project.readMeta();
@@ -542,12 +537,12 @@ export class Factory {
   }
 
   /**
-   * Construit la version web de la dernière version du jeu. Deux demandes pour un
-   * même projet passent l'une après l'autre.
+   * Construit la version web de la dernière version du jeu. Les demandes passent
+   * l'une après l'autre, même pour des projets différents.
    */
   prepareWeb(slug: string): Promise<WebBuildResult> {
-    const previous = this.webTasks.get(slug) ?? Promise.resolve();
-    const task = previous.catch(() => undefined).then(() => this.buildWeb(slug));
+    const task = this.webQueue.then(() => this.buildWeb(slug));
+    this.webQueue = task.catch(() => undefined);
     this.webTasks.set(slug, task);
     const forget = () => {
       if (this.webTasks.get(slug) === task) this.webTasks.delete(slug);
@@ -564,7 +559,7 @@ export class Factory {
     const project = this.store.open(slug);
     const meta = project.readMeta();
     const last = meta.builds.at(-1);
-    if (!last || !["playtest", "feedback", "done"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
+    if (!last || !["playtest", "feedback"].includes(meta.state.phase) || this.isPreparingWeb(slug)) return;
     const key = `${slug}:${last.iteration}`;
     if (this.webAttempts.has(key) || this.webVersion(slug)?.latest) return;
     this.webAttempts.add(key);

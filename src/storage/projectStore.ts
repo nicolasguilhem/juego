@@ -17,7 +17,8 @@ export function detectHostPlatform(platform: NodeJS.Platform = process.platform)
 }
 
 const stateSchema = z.object({
-  phase: z.enum(PHASES),
+  // Les jeux déclarés « terminés » par une ancienne version redeviennent améliorables.
+  phase: z.preprocess((phase) => (phase === "done" ? "feedback" : phase), z.enum(PHASES)),
   revision: z.boolean(),
   lastReason: z.string().optional(),
   iteration: z.number().int().min(0),

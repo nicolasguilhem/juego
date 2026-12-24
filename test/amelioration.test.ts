@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -62,13 +62,15 @@ async function readyToBuild(outcome: { web: boolean }) {
   return { factory, project, slug: project.readMeta().slug };
 }
 
-test("fabrication : le jeu n'est prêt qu'avec sa version web, et le sondage s'ouvre sans avoir joué", async () => {
+test("fabrication : le jeu n'est prêt qu'avec sa version web, et un ancien jeu « terminé » redevient améliorable", async () => {
   const { factory, project, slug } = await readyToBuild({ web: true });
   assert.equal((await factory.fabricate(slug)).status, "ready");
   assert.equal(factory.webVersion(slug)?.latest, true);
   assert.equal(project.readMeta().state.phase, "playtest");
-  factory.finish(slug);
-  assert.equal(project.readMeta().state.phase, "done");
+  const meta = JSON.parse(readFileSync(project.metaPath, "utf8"));
+  meta.state.phase = "done";
+  writeFileSync(project.metaPath, JSON.stringify(meta));
+  assert.equal(project.readMeta().state.phase, "feedback");
 });
 
 test("fabrication : une version web en échec appelle un adulte, et la reprise la reconstruit", async () => {
@@ -239,4 +241,24 @@ test("ligne de commande : choisir réussit, et la boîte à idées reste lisible
 
   project.setState({ ...project.readMeta().state, phase: "playtest" });
   assert.match((await juego("retours", slug)).stdout, /idée p4/);
+});
+
+test("mes jeux : l'adresse web n'est donnée qu'aux jeux jouables, même pendant une amélioration", async () => {
+  const { factory, project, slug } = await readyToBuild({ web: true });
+  await factory.store.create({ name: "Brouillon", architecturePath: ARCH.pathname, specificationPath: SPEC.pathname, hostPlatform: "linux" });
+  await factory.fabricate(slug);
+  project.setState({ ...project.readMeta().state, phase: "implementing", iteration: 2 });
+  const port = 46000 + Math.floor(Math.random() * 1000);
+  const server = await startServer(factory, port);
+  const { projects } = (await (await fetch(`http://127.0.0.1:${port}/api/projets`)).json()) as { projects: { slug: string; webUrl?: string }[] };
+  const urls = Object.fromEntries(projects.map((p) => [p.slug, p.webUrl]));
+  assert.equal(urls.brouillon, undefined);
+  assert.equal((await fetch(urls[slug]!)).status, 200);
+
+  // Une version plus récente sans version web : la liste dit laquelle « Jouer » ouvre.
+  project.updateMeta((m) => ({ ...m, builds: [...m.builds, { ...m.builds[0]!, iteration: 2 }] }));
+  const later = (await (await fetch(`http://127.0.0.1:${port}/api/projets`)).json()) as { projects: { slug: string; webOutdated?: boolean; webIteration?: number }[] };
+  const card = later.projects.find((p) => p.slug === slug)!;
+  assert.deepEqual([card.webOutdated, card.webIteration], [true, 1]);
+  await server.close();
 });

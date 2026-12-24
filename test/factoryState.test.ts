@@ -10,12 +10,12 @@ function apply(state: FactoryState, ...events: Parameters<typeof transition>[1][
   }, state);
 }
 
-test("parcours nominal jusqu'au jeu terminé", () => {
+test("parcours nominal : le jeu reste améliorable après le test", () => {
   const s = apply(initialState(), { type: "specReady" }, { type: "specApproved" }, { type: "designReady" }, { type: "designApproved" });
   assert.equal(s.phase, "implementing");
   assert.equal(s.iteration, 1);
-  const done = apply(s, { type: "buildSucceeded" }, { type: "playtestFinished" }, { type: "gameFinished" });
-  assert.equal(done.phase, "done");
+  const tested = apply(s, { type: "buildSucceeded" }, { type: "playtestFinished" });
+  assert.equal(tested.phase, "feedback");
 });
 
 test("un refus à la porte ramène à l'entretien en mode révision avec le motif", () => {
