@@ -59,7 +59,7 @@ async function setup(scenario: Scenario, llmResponses: unknown[] = [{ decision: 
     sleep: async (ms) => { sleeps.push(ms); await onSleep?.(); },
     uniqueId: (() => { let n = 0; return () => `id${++n}`; })(),
   });
-  return { runner, project, fabrication, events, reviews, sleeps };
+  return { runner, project, fabrication, events, reviews, sleeps, config };
 }
 
 test("initialisation : gabarit appliqué, widget_test supprimé, fichiers et plateforme verrouillés", async () => {
@@ -178,7 +178,9 @@ test("couverture incomplète : l'essai suivant ajoute les tests sans refaire le 
   assert.match(prompts[2]!, /lignes 2[\s\S]*Des tests échouent/);
   assert.equal(existsSync(join(project.sourceDir, "test/core/complement_2_test.dart")), false);
   assert.ok(existsSync(join(project.sourceDir, "test/core/complement_3_test.dart")));
-  assert.equal(project.readJournal().filter((e) => e.kind === "attemptRejected").length, 0);
+  const rejected = project.readJournal().filter((e) => e.kind === "attemptRejected");
+  assert.equal(rejected.length, 1, "le complément refusé est journalisé comme un refus");
+  assert.match(String(rejected[0]!.feedback), /Des tests échouent/);
   assert.deepEqual(project.readJournal().filter((e) => e.kind === "agentRun").map((e) => e.tier), ["standard", "standard", "standard"]);
   assert.ok(events.some((e) => e.type === "checkResult" && e.kidMessage === "Il manque quelques vérifications, je les ajoute"));
   const git = new Git(new NodeCommandRunner(), project.sourceDir);
@@ -215,6 +217,93 @@ test("couverture insuffisante avec un autre échec : refus normal, rien n'est ga
   assert.equal((await fabrication.runStep(STEP_CORE)).ok, false);
   assert.deepEqual(kept, [false, false, false]);
   assert.equal(project.readJournal().some((e) => e.kind === "coverageIncomplete"), false);
+});
+
+/** Ajout d'une dépendance : refusé par les contrôles statiques. */
+const addDependency = (dir: string) => writeFileSync(join(dir, "pubspec.yaml"), `${readFileSync(join(dir, "pubspec.yaml"), "utf8")}  http: ^1.0.0\n`);
+const tiers = (journal: Array<Record<string, unknown>>) => journal.filter((e) => e.kind === "agentRun").map((e) => e.tier);
+
+test("le complément annoncé au dernier essai s'exécute, même au plafond absolu", async () => {
+  let call = 0;
+  const { fabrication, config } = await setup({
+    agent: ({ dir }) => {
+      write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+      if (call < 8) addDependency(dir);
+    },
+    verify: () => verifyOutput({ lcov: call === 8 ? PARTIAL_LCOV : FULL_LCOV }),
+  });
+  config.pipeline.maxAttemptsPerStep = 8;
+  const outcome = await fabrication.runStep(STEP_CORE);
+  assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.report);
+  assert.equal(outcome.attempts, 9);
+});
+
+test("un complément garde le niveau de modèle de l'essai qui a produit le travail", async () => {
+  let call = 0;
+  const { project, fabrication } = await setup({
+    agent: ({ dir }) => {
+      write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+      if (call === 1) addDependency(dir);
+    },
+    verify: () => verifyOutput({ lcov: call === 2 ? PARTIAL_LCOV : FULL_LCOV }),
+  });
+  assert.equal((await fabrication.runStep(STEP_CORE)).ok, true);
+  assert.deepEqual(tiers(project.readJournal()), ["standard", "frontier", "frontier"]);
+});
+
+test("les compléments ne comptent pas pour le passage au frontier", async () => {
+  let call = 0;
+  const { project, fabrication, config } = await setup({
+    agent: ({ dir }) => write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`),
+    verify: () => verifyOutput({ lcov: call < 4 ? PARTIAL_LCOV : FULL_LCOV }),
+  });
+  config.pipeline.escalateAfter = 3;
+  assert.equal((await fabrication.runStep(STEP_CORE)).ok, true);
+  assert.deepEqual(tiers(project.readJournal()), ["standard", "standard", "standard", "standard"]);
+});
+
+test("travail gardé impossible à replacer : l'agent reçoit les lignes et refait l'étape", async () => {
+  let call = 0;
+  const prompts: string[] = [];
+  const { project, fabrication } = await setup(
+    {
+      agent: ({ dir, prompt }) => {
+        prompts.push(prompt);
+        write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+      },
+      // Essai 2 : complément refusé (test rouge). Essai 3 : la reprise échoue.
+      verify: () => verifyOutput({ lcov: call < 3 ? PARTIAL_LCOV : FULL_LCOV, test: call === 2 ? 1 : 0 }),
+    },
+    undefined,
+    undefined,
+    (inner) => {
+      let restores = 0;
+      return {
+        run: async (command: string, args: string[], options?: RunOptions): Promise<RunResult> => {
+          const result = await inner.run(command, args, options);
+          return args.some((a) => a.includes("# juego-draft")) && ++restores === 2 ? { ...result, exitCode: 1 } : result;
+        },
+      };
+    },
+  );
+  assert.equal((await fabrication.runStep(STEP_CORE)).ok, true);
+  assert.match(prompts[2]!, /n'a pas pu être replacé[\s\S]*lignes 2[\s\S]*Des tests échouent/);
+  assert.doesNotMatch(prompts[2]!, /DÉJÀ dans le dépôt/);
+  assert.ok(project.readJournal().some((e) => e.kind === "draftNotRestored"));
+});
+
+test("compléments épuisés : l'agent est prévenu que le travail est abandonné", async () => {
+  let call = 0;
+  const prompts: string[] = [];
+  const { fabrication } = await setup({
+    agent: ({ dir, prompt }) => {
+      prompts.push(prompt);
+      write(dir, "lib/core/feedback.dart", `int f() => ${++call};\n`);
+    },
+    verify: () => verifyOutput({ lcov: call < 4 ? PARTIAL_LCOV : FULL_LCOV, test: call === 3 ? 1 : 0 }),
+  });
+  assert.equal((await fabrication.runStep(STEP_CORE)).ok, true);
+  assert.match(prompts[3]!, /abandonné[\s\S]*Des tests échouent/);
 });
 
 test("aucun hook git ne s'exécute sur l'hôte", async () => {
