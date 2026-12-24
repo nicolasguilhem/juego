@@ -14,6 +14,10 @@ Sur l'hôte, juego :
 - ne construit le jeu qu'à partir du code vérifié et fusionné, après avoir interdit tout ce qui s'exécute pendant un build (dossier `hook/`, dossiers de plateforme modifiés, dépendances hors liste blanche) ;
 - interdit à `lib/` les bibliothèques `dart:io`, `dart:ffi` et `dart:isolate` : le jeu lancé sur l'hôte ne peut toucher ni aux fichiers ni au réseau.
 
+## Emballage des jeux
+
+Seul un adulte (session parent) valide un emballage et télécharge l'archive, qui ne contient que le jeu et son manuel. Les cibles construites sur GitHub font sortir le code du jeu de l'ordinateur : la page en avertit avant validation, le dépôt doit être privé, seule la révision validée est envoyée (sans historique) sur une branche temporaire supprimée ensuite, et l'archive distante expire au bout d'un jour. Le jeton vient d'une variable d'environnement, n'est jamais passé en argument et est masqué dans les détails d'échec. Les APK sont signés avec la clé de débogage de la machine : ils servent à l'installation directe, pas à une boutique.
+
 ## Contrôles du code produit
 
 | Contrôle | Effet |

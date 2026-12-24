@@ -141,6 +141,7 @@ Une itération d'amélioration (après les retours de l'enfant) utilise un plan 
   retours/                     sondages, boîte à idées, changements choisis
   source/                      dépôt git du jeu Flutter (étiquettes par étape)
   builds/vN/<plateforme>/      exécutables construits
+  exports/                     demande, état des emballages et archives par version
   journal/evenements.jsonl     tout ce que juego a fait, horodaté
 ```
 

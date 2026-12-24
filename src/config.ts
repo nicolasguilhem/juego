@@ -64,6 +64,18 @@ export const configSchema = z.object({
     verifyTimeoutMs: z.number().int().positive().default(20 * 60_000),
   }),
   flutter: z.object({ command: z.string().default("flutter") }).default({}),
+  /** Emballage des jeux : dépôt GitHub privé pour les cibles impossibles à construire ici (facultatif). */
+  export: z
+    .object({
+      github: z
+        .object({
+          repo: z.string().default(""),
+          /** Variable d'environnement qui contient le jeton GitHub. */
+          tokenEnv: z.string().default(""),
+        })
+        .default({}),
+    })
+    .default({}),
   pipeline: z
     .object({
       maxAttemptsPerStep: z.number().int().min(1).max(10).default(4),

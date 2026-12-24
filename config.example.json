@@ -27,5 +27,6 @@
     "verifyTimeoutMs": 1200000
   },
   "flutter": { "command": "flutter" },
+  "export": { "github": { "repo": "", "tokenEnv": "" } },
   "pipeline": { "maxAttemptsPerStep": 4, "escalateAfter": 1, "maxCoverageAttempts": 2 }
 }

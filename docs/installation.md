@@ -17,6 +17,12 @@ Chaîne de compilation Flutter selon le système : Visual Studio avec la charge 
 
 Docker Sandboxes s'installe comme un CLI autonome (`brew install docker/tap/sbx` sous macOS, `winget install Docker.sbx` sous Windows, paquet de la documentation Docker sous Linux). Connectez-vous avec `sbx login`.
 
+### Facultatif : emporter les jeux
+
+- **Android** : SDK Android (outils en ligne de commande suffisants), licences acceptées avec `flutter doctor --android-licenses`, et un JDK.
+- **Windows depuis WSL2** : Flutter et Visual Studio (« Développement Desktop en C++ ») installés côté Windows, avec `flutter.bat` dans le `PATH` de Windows.
+- **Autres systèmes** : un dépôt GitHub **privé** dédié, les Actions activées, la commande `gh`, et un jeton (droits en écriture sur le contenu, les Actions et les workflows) dans une variable d'environnement. Indiquez `export.github.repo` et `export.github.tokenEnv` dans la configuration.
+
 ## 2. Installer juego
 
 ```sh

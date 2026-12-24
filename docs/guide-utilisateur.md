@@ -34,9 +34,14 @@ Touche « Fabriquer mon jeu ». Juego travaille tout seul ; ça peut prendre lon
 
 Touche « Jouer à mon jeu » : ton jeu s'ouvre dans un nouvel onglet. Réponds ensuite au petit sondage. Juego te propose des améliorations : coche celles que tu veux, touche « Améliorer mon jeu », et il se met au travail sous tes yeux. Tu peux recommencer autant de fois que tu veux : ton jeu reste toujours améliorable. Pour jouer sans l'ouvrir, touche « Jouer » sur sa carte dans « Mes jeux ».
 
+### Emporter mon jeu
+
+Touche « Emporter mon jeu », puis appelle un adulte : c'est lui qui prépare le jeu pour un ordinateur, une tablette ou un téléphone. Tu peux ensuite le donner à tes amis.
+
 ## Pour l'adulte qui accompagne
 
 - Votre présence est demandée à chaque porte de validation et au choix des améliorations. Elle n'est pas bloquante, mais elle est consignée dans le journal du projet.
+- Pour emporter un jeu : activez le mode parental, ouvrez le jeu, choisissez la cible sous « Emporter le jeu » et validez, puis téléchargez l'archive. La préparation prend plusieurs minutes (la première version Android télécharge plusieurs gigaoctets d'outils).
 - Quand juego demande « Un adulte est là », tapez le code parent : c'est ce code qui valide votre présence.
 - Si juego affiche « Appelle un adulte » pendant la fabrication, ouvrez l'onglet « Mes jeux » (bouton « Je suis un adulte »), déverrouillez l'espace parent et lisez le rapport. Après correction (configuration, clé, budget), touchez « Reprendre la fabrication » puis relancez la fabrication depuis l'onglet « Jouer ». La ligne de commande reste possible : `npm run juego -- reprendre <projet>`.
 - L'onglet « Configuration » modifie les fournisseurs et les réglages, teste l'installation (section « Vérification ») et active l'affichage des détails techniques.

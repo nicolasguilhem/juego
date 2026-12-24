@@ -330,8 +330,21 @@
     <div class="actions" id="actions">
       <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Jouer à mon jeu</a>
       <p id="play-note" role="status" hidden></p>
+      <button class="secondary" id="take" type="button" hidden>Emporter mon jeu</button>
+      <p id="take-note" role="status" hidden></p>
     </div>
     <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p id="game-delete-note" hidden>Une version web se prépare : la suppression sera possible quand elle sera finie.</p><p class="error" id="game-parent-error" role="alert"></p></div>
+    <div id="export-parent" hidden>
+      <h3>Emporter le jeu</h3>
+      <p id="export-request" hidden><strong>Ton enfant demande à emporter ce jeu.</strong></p>
+      <div class="choices" id="export-targets" role="radiogroup" aria-label="Pour quel appareil ?"></div>
+      <p class="hint" id="export-method"></p>
+      <div class="row-actions"><button class="primary" id="export-start" type="button">Valider et préparer</button><button class="secondary" id="export-download" type="button" hidden>Télécharger l'archive</button></div>
+      <p id="export-status" role="status"></p>
+      <details id="export-error" hidden><summary>Détail technique</summary><pre class="report" id="export-log"></pre></details>
+      <div id="export-guide" hidden><h4 id="export-guide-title"></h4><ol id="export-guide-steps"></ol><ul id="export-guide-notes"></ul><p>Ce guide est aussi dans l'archive (fichier INSTALLATION.txt).</p></div>
+      <p class="error" id="export-parent-error" role="alert"></p>
+    </div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -828,6 +841,106 @@
     $("play-note").textContent = info.webBuilding ? "Je prépare ton jeu à tester…" : "Je ne peux pas ouvrir ton jeu pour le test. Appelle un adulte !";
   }
 
+  const TAKE_NOTES = {
+    requested: "Demande à un adulte de préparer ton jeu.",
+    preparing: "Ton jeu est en train de s'emballer…",
+    failed: "L'emballage n'a pas marché. Appelle un adulte !",
+    ready: "Ton jeu est emballé ! Demande à un adulte de te le donner.",
+  };
+
+  /* « Emporter mon jeu » : l'enfant demande, l'adulte choisit et valide. */
+  function renderTake(state, phase) {
+    const testable = ["playtest", "feedback"].includes(phase);
+    $("take").hidden = !testable;
+    $("take").disabled = state === "requested" || state === "preparing";
+    $("take-note").hidden = !testable || !TAKE_NOTES[state];
+    $("take-note").textContent = TAKE_NOTES[state] ?? "";
+  }
+
+  const EXPORT_METHODS = {
+    local: "Construit sur cet ordinateur.",
+    windows: "Construit sur cet ordinateur, avec le Flutter installé sous Windows.",
+    github: "Construit sur GitHub : le code du jeu quitte cet ordinateur, il faut Internet, et les minutes peuvent être payantes.",
+  };
+  let exportData = null, exportSlug = "", exportTarget = "";
+
+  /** Bloc parent : affiché avec le mode parental sur un jeu prêt à tester. */
+  async function renderExportParent() {
+    const p = currentProject();
+    const show = () => currentView === "play" && Boolean(parentSession) && !creating && ["playtest", "feedback"].includes(currentProject()?.phase);
+    if (!show()) { $("export-parent").hidden = true; return; }
+    if (p.slug !== exportSlug) { exportSlug = p.slug; exportTarget = ""; exportData = null; $("export-parent-error").textContent = ""; }
+    let data;
+    try { data = await api(`/api/parent/projets/${encodeURIComponent(p.slug)}/export`, {}); }
+    catch (e) { $("export-parent-error").textContent = e.message; return; }
+    if (!show() || currentSlug() !== p.slug) return;
+    exportData = data;
+    // Au premier affichage, la cible du dernier emballage, sinon la première.
+    if (!exportTarget) exportTarget = [...data.targets].filter((t) => t.record).sort((a, b) => b.record.at.localeCompare(a.record.at))[0]?.target ?? data.targets[0].target;
+    $("export-parent").hidden = false;
+    drawExport();
+  }
+
+  function drawExport() {
+    const data = exportData;
+    if (!data) return;
+    $("export-request").hidden = !data.requested;
+    const box = $("export-targets");
+    if (box.children.length === 0) {
+      for (const t of data.targets) {
+        const input = h("input", { type: "radio", name: "export-target", value: t.target });
+        input.addEventListener("change", () => { exportTarget = t.target; drawExport(); });
+        box.append(h("label", {}, input, t.label));
+      }
+    }
+    for (const input of box.querySelectorAll("input")) input.checked = input.value === exportTarget;
+    const chosen = data.targets.find((t) => t.target === exportTarget);
+    const record = chosen.record;
+    $("export-method").textContent = EXPORT_METHODS[chosen.method];
+    $("export-start").disabled = data.running;
+    $("export-download").hidden = record?.status !== "ready";
+    $("export-status").textContent = !record ? "" : record.status === "running" ? "Préparation en cours, cela peut prendre plusieurs minutes…"
+      : record.status === "failed" ? `${record.failure.message} ${record.failure.advice}`
+      : `Archive prête (version ${record.iteration}).`;
+    $("export-error").hidden = !(record?.status === "failed" && record.failure.technical);
+    $("export-log").textContent = record?.failure?.technical ?? "";
+  }
+
+  function showGuide(guide) {
+    $("export-guide-title").textContent = guide.title;
+    $("export-guide-steps").replaceChildren(...guide.steps.map((s) => h("li", {}, s)));
+    $("export-guide-notes").replaceChildren(...guide.notes.map((s) => h("li", {}, s)));
+    $("export-guide").hidden = false;
+  }
+
+  async function startExport() {
+    const chosen = exportData.targets.find((t) => t.target === exportTarget);
+    if (chosen.method === "github" && !confirm(`Préparer la version ${chosen.label} ?\n\n${EXPORT_METHODS.github}`)) return;
+    $("export-parent-error").textContent = "";
+    $("export-guide").hidden = true;
+    try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/export/valider`, { target: exportTarget }); }
+    catch (e) { $("export-parent-error").textContent = e.message; }
+    await refresh();
+  }
+
+  async function downloadExport() {
+    const chosen = exportData.targets.find((t) => t.target === exportTarget);
+    $("export-parent-error").textContent = "";
+    try {
+      const res = await fetch(`/api/parent/projets/${encodeURIComponent(currentSlug())}/export/telecharger`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Juego-Token": TOKEN, "X-Juego-Parent": parentSession },
+        body: JSON.stringify({ target: chosen.target }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error);
+      const url = URL.createObjectURL(await res.blob());
+      const link = h("a", { href: url, download: /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition"))[1] });
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      showGuide(chosen.guide);
+    } catch (e) { $("export-parent-error").textContent = e.message; }
+  }
+
   async function refresh() {
     const data = await api("/api/projets");
     stations = data.stations; projects = data.projects;
@@ -838,7 +951,7 @@
     renderActions(project);
     updateHeader();
     renderGameParent();
-    $("play").hidden = true; $("play-note").hidden = true;
+    $("play").hidden = true; $("play-note").hidden = true; $("take").hidden = true; $("take-note").hidden = true;
     if (!project || creating) { show("panel-new"); $("now").textContent = projects.length ? "Comment s'appelle ton nouveau jeu ?" : "Bienvenue à juego ! Invente ton premier jeu."; snapshot = null; followDraft([]); renderSheet(); renderIdeas(); return; }
     // Une étape arrivée pendant la lecture rend l'instantané périmé : on le relit.
     let fresh, seen;
@@ -852,6 +965,7 @@
     loadFeed(project.slug, project.running).catch(() => undefined);
     const phase = snapshot.meta.state.phase;
     renderPlay(snapshot, phase);
+    renderTake(snapshot.exportState, phase);
     $("now").textContent = phase !== "implementing" ? NOW[phase] ?? ""
       : project.running ? making()
       : project.iteration > 1 ? "L'amélioration de ton jeu s'est arrêtée. Il faut la reprendre !"
@@ -1055,6 +1169,7 @@
       case "building": case "info": if (!replay) $("now").textContent = e.kidMessage; addFeed(e.kidMessage); break;
       case "buildReady": if (!replay && currentStep) renderSteps({ ...currentStep, index: currentStep.total, done: true }); addFeed("Ton jeu est prêt !", e.path, "success"); if (!replay) refresh(); break;
       case "webBuilt": if (!replay && e.slug === currentSlug()) refresh(); break;
+      case "export": if (!replay && e.slug === currentSlug()) { $("export-guide").hidden = true; refresh(); } break;
       case "clarification": addFeed(e.kidMessage, "", "retry"); if (!replay) refresh(); break;
       case "needsAdult": addFeed(e.kidMessage, e.report, "retry"); if (!replay) refresh(); break;
       case "gameClosed": addFeed(e.exitCode === 0 ? "Partie terminée. Alors, ça t'a plu ?" : "Le jeu s'est arrêté tout seul. C'est noté, on va le réparer !", "", e.exitCode === 0 ? "success" : "retry"); if (!replay) refresh(); break;
@@ -1092,6 +1207,12 @@
   $("title").addEventListener("click", goHome);
   $("game-resume").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/reprendre`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
   $("game-web").addEventListener("click", async () => { try { await api(`/api/parent/projets/${encodeURIComponent(currentSlug())}/web`, {}); await refresh(); } catch (e) { $("game-parent-error").textContent = e.message; } });
+  $("take").addEventListener("click", async () => {
+    try { await api(`/api/projets/${encodeURIComponent(currentSlug())}/emporter`, {}); } catch (e) { showError(e.message, []); }
+    await refresh();
+  });
+  $("export-start").addEventListener("click", startExport);
+  $("export-download").addEventListener("click", downloadExport);
   $("game-delete").addEventListener("click", async () => {
     const p = currentProject();
     if (!p || !confirm(`Supprimer définitivement « ${p.name} » et tous ses fichiers ?`)) return;
@@ -1156,6 +1277,7 @@
     $("rejected-open").hidden = !(parentSession && q && isSpecChat(q.phase));
     const p = q;
     const box = $("game-parent");
+    renderExportParent();
     const show = currentView === "play" && Boolean(parentSession) && Boolean(p) && !creating;
     box.hidden = !show;
     if (!show) return;
@@ -1321,6 +1443,11 @@
       field("Plafond de tokens par projet", num(cfg.llm, "maxTokensPerProject")),
       field("Délai d'une requête (ms)", num(cfg.llm, "requestTimeoutMs")),
       field("Essais par étape de fabrication", num(cfg.pipeline, "maxAttemptsPerStep"))));
+
+    cfg.export ??= {}; cfg.export.github ??= {};
+    form.append(h("h3", {}, "Emporter les jeux (facultatif)"), h("p", { class: "empty" }, "Pour construire sur GitHub les versions impossibles à construire sur cet ordinateur. Le code du jeu y est alors envoyé."), h("div", { class: "grid2" },
+      field("Dépôt GitHub privé (compte/depot)", text(cfg.export.github, "repo")),
+      field("Variable d'environnement du jeton GitHub", text(cfg.export.github, "tokenEnv"))));
 
     const adv = h("details", {}, h("summary", {}, "Réglages avancés de l'atelier"));
     const hosts = h("textarea", {}); hosts.value = (cfg.sandbox.extraAllowedHosts || []).join("\n");
