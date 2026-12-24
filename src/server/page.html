@@ -137,6 +137,7 @@
   .sheet[hidden], .idea-box[hidden] { display: none; }
   .idea-box { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
   .idea-box > * { margin: 0; flex-shrink: 0; }
+  .idea-box > .ideas[hidden] { display: none; }
   .idea-box > .ideas { flex: 1 1 0; min-height: 5rem; overflow-y: auto; list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
   .ideas li { display: flex; align-items: center; gap: 0.4rem; border: 2px solid var(--sky); border-radius: var(--radius-small); padding: 0 0.3rem 0 0.7rem; }
   .ideas li[data-status=progress] { border-style: dashed; border-color: var(--sun-deep); }
@@ -720,17 +721,18 @@
     if (slug !== ideasOwner) { ideasOwner = slug; checkedIdeas.clear(); $("ideas-error").textContent = ""; }
     const ideas = snapshot.ideas;
     const task = surveyRequests.get(slug) ?? snapshot.task;
-    const applying = task === "apply";
-    // Choisir n'est possible que sur un jeu prêt, quand rien d'autre n'est en cours.
-    const ready = ["playtest", "feedback"].includes(snapshot.meta.state.phase) && !task && !project.running;
+    // Le serveur refuse toute demande sur un jeu occupé : ni choix ni suppression pendant ce temps.
+    const busy = Boolean(task || project.running);
+    const testing = ["playtest", "feedback"].includes(snapshot.meta.state.phase);
+    const ready = testing && !busy;
     for (const id of checkedIdeas) if (!ideas.some((i) => i.id === id && !i.inProgress)) checkedIdeas.delete(id);
-    $("ideas-empty").hidden = ideas.length > 0;
+    $("ideas-empty").hidden = !testing || ideas.length > 0;
     $("ideas").hidden = ideas.length === 0;
     $("ideas-hint").hidden = !ready || ideas.length === 0;
-    $("improve").hidden = !["playtest", "feedback"].includes(snapshot.meta.state.phase) || ideas.length === 0;
+    $("improve").hidden = !testing || ideas.length === 0;
     $("improve").disabled = !ready || checkedIdeas.size === 0;
     // Redessiner à chaque rafraîchissement déplacerait le focus et le défilement.
-    const key = JSON.stringify([slug, ideas, ready, applying, [...checkedIdeas]]);
+    const key = JSON.stringify([slug, ideas, ready, busy, [...checkedIdeas]]);
     if (key === shownIdeas) return;
     shownIdeas = key;
     const focused = document.activeElement?.closest("#ideas") ? document.activeElement.dataset.key : null;
@@ -754,7 +756,7 @@
       const trash = document.createElement("button");
       trash.type = "button"; trash.innerHTML = TRASH; trash.dataset.key = `trash-${idea.id}`;
       trash.title = "Oublier cette idée"; trash.setAttribute("aria-label", `Oublier l'idée : ${idea.kidText}`);
-      trash.disabled = applying || Boolean(idea.inProgress);
+      trash.disabled = busy || Boolean(idea.inProgress);
       trash.addEventListener("click", () => forgetIdea(idea));
       li.append(label, trash);
       return li;

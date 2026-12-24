@@ -46,6 +46,8 @@ export interface Proposal {
   styleUpdate?: { slot: string; value: string } | null;
   /** Choisie pour l'amélioration en cours : retirée quand la nouvelle version est prête. */
   inProgress?: boolean;
+  /** Son intégration a échoué : cachée à l'Analyste, pour qu'il puisse la reproposer autrement. */
+  refused?: boolean;
 }
 
 /** Les idées d'un jeu, conservées d'une version à l'autre. `next` numérote les suivantes. */
@@ -127,7 +129,7 @@ export class FeedbackWorkshop {
     const sinceBuild = journal.slice(journal.map((e) => e.kind).lastIndexOf("build") + 1);
     const crash = sinceBuild.filter((e) => e.kind === "gameClosed" && e.crashed).at(-1);
     const spec = readFileSync(project.specificationPath, "utf8");
-    const known = this.readIdeas().map((p) => `- ${p.kidText}`).join("\n");
+    const known = this.readIdeas().filter((p) => !p.refused).map((p) => `- ${p.kidText}`).join("\n");
     const result = await llm.chatJson("feedbackAnalyst", [
       {
         role: "system",
@@ -166,12 +168,14 @@ change : description précise pour l'équipe. Ne repropose aucune des idées dé
   /** Ajoute à la boîte les idées qui n'y sont pas déjà, et les renvoie. */
   private addIdeas(found: Array<Omit<Proposal, "id">>): Proposal[] {
     const box = this.readBox();
-    const known = new Set(box.ideas.map((p) => ideaKey(p.kidText)));
+    const known = new Set(box.ideas.filter((p) => !p.refused).map((p) => ideaKey(p.kidText)));
     const added: Proposal[] = [];
     for (const idea of found) {
       const key = ideaKey(idea.kidText);
       if (known.has(key)) continue;
       known.add(key);
+      // Reproposée à l'identique, elle remplace celle qui avait été refusée.
+      box.ideas = box.ideas.filter((p) => ideaKey(p.kidText) !== key);
       added.push({ ...idea, id: `p${box.next++}` });
     }
     box.ideas.push(...added);
@@ -188,7 +192,12 @@ change : description précise pour l'équipe. Ne repropose aucune des idées dé
 
   markInProgress(ids: string[]): void {
     const box = this.readBox();
-    this.writeBox({ ...box, ideas: box.ideas.map((p) => (ids.includes(p.id) ? { ...p, inProgress: true } : p)) });
+    this.writeBox({ ...box, ideas: box.ideas.map((p) => (ids.includes(p.id) ? { ...p, inProgress: true, refused: false } : p)) });
+  }
+
+  private markRefused(ids: string[]): void {
+    const box = this.readBox();
+    this.writeBox({ ...box, ideas: box.ideas.map((p) => (ids.includes(p.id) ? { ...p, refused: true } : p)) });
   }
 
   /** La nouvelle version est prête : les idées qu'elle contient quittent la boîte. */
@@ -210,6 +219,7 @@ change : description précise pour l'équipe. Ne repropose aucune des idées dé
 
     const rejected = (issues: string[], blocking: Proposal[]): ApplyResult => {
       project.journal({ kind: "feedbackRejected", issues, blocking: blocking.map((p) => p.id) });
+      this.markRefused(blocking.map((p) => p.id));
       return { ok: false, kidMessage: applyFailedMessage(blocking, chosen), issues };
     };
     // Écrite seulement quand tout a réussi : une règle refusée ne doit pas rester dans la spécification.
