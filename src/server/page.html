@@ -331,7 +331,7 @@
       <a class="button secondary" id="play" target="_blank" rel="noopener" hidden>Jouer à mon jeu</a>
       <p id="play-note" role="status" hidden></p>
     </div>
-    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p class="error" id="game-parent-error" role="alert"></p></div>
+    <div id="game-parent" hidden><div class="row-actions"><button class="primary" id="game-resume" type="button" hidden>Reprendre la fabrication</button><button class="secondary" id="game-web" type="button" hidden>Préparer à nouveau le test</button><button class="danger" id="game-delete" type="button">Supprimer ce jeu</button></div><details id="game-web-error" hidden><summary>Pourquoi le test ne s'ouvre pas</summary><pre class="report" id="game-web-log"></pre></details><p id="game-delete-note" hidden>Une version web se prépare : la suppression sera possible quand elle sera finie.</p><p class="error" id="game-parent-error" role="alert"></p></div>
     <div class="adult" id="adult" role="alert"><strong>Appelle un adulte.</strong><p id="adult-text">Juego a besoin d'aide pour continuer.</p><button class="secondary" id="adult-open" type="button">Je suis un adulte</button></div>
   </section>
 </main>
@@ -1166,6 +1166,7 @@
     $("game-web-error").hidden = !webError;
     $("game-web-log").textContent = webError ?? "";
     $("game-delete").disabled = p.running || p.webBuilding;
+    $("game-delete-note").hidden = !p.webBuilding || p.running;
   }
 
   async function showView(view) {
@@ -1402,21 +1403,29 @@
 
   function openGame(slug) { creating = false; if (slug) $("project").value = slug; showView("play"); }
 
+  /* Ce que la liste affiche : on ne la redessine que si ça change, pour ne pas faire perdre le focus du clavier. */
+  let shownProjects = "";
   async function renderProjects() {
     const data = await api("/api/projets");
     projects = data.projects; stations = data.stations;
     fillProjectSelect();
+    const key = JSON.stringify([projects, stations]);
+    if (key === shownProjects) return;
+    shownProjects = key;
     const list = $("proj-list");
     const tiles = projects.map((p) => {
       const st = stations.find((s) => s.id === p.station);
-      const version = p.lastBuild ? `Dernière version : ${p.lastBuild.iteration}` : "Pas encore de version";
+      let version = p.lastBuild ? `Dernière version : ${p.lastBuild.iteration}` : "Pas encore de version";
+      // « Jouer » peut ouvrir une version plus ancienne que le jeu : la carte le dit.
+      if (p.webOutdated) version += p.webBuilding ? " (elle se prépare…)" : " (pas encore prête à jouer)";
+      const label = p.webOutdated ? `Jouer à la version ${p.webIteration}` : "Jouer";
       const b = h("button", { type: "button", onclick: () => openGame(p.slug) },
         h("span", { class: "tile-name" }, p.name),
         h("span", { class: "tile-step" }, `${st ? st.label : ""}${p.running ? " (juego travaille…)" : ""}`),
         h("span", { class: "tile-version" }, version));
       if (!p.webUrl) return h("li", {}, b);
       // Un lien à côté du bouton de la carte : jamais dedans.
-      const play = h("a", { class: "button secondary", href: p.webUrl, target: "_blank", rel: "noopener", "aria-label": `Jouer à ${p.name}` }, "Jouer");
+      const play = h("a", { class: "button secondary", href: p.webUrl, target: "_blank", rel: "noopener", "aria-label": p.webOutdated ? `${label} de ${p.name}` : `Jouer à ${p.name}` }, label);
       return h("li", {}, b, play);
     });
     tiles.push(h("li", { class: "tile-new" }, h("button", { type: "button", onclick: () => { creating = true; showView("play"); } }, "+ Nouveau jeu")));

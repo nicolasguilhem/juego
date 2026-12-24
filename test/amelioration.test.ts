@@ -254,5 +254,11 @@ test("mes jeux : l'adresse web n'est donnée qu'aux jeux jouables, même pendant
   const urls = Object.fromEntries(projects.map((p) => [p.slug, p.webUrl]));
   assert.equal(urls.brouillon, undefined);
   assert.equal((await fetch(urls[slug]!)).status, 200);
+
+  // Une version plus récente sans version web : la liste dit laquelle « Jouer » ouvre.
+  project.updateMeta((m) => ({ ...m, builds: [...m.builds, { ...m.builds[0]!, iteration: 2 }] }));
+  const later = (await (await fetch(`http://127.0.0.1:${port}/api/projets`)).json()) as { projects: { slug: string; webOutdated?: boolean; webIteration?: number }[] };
+  const card = later.projects.find((p) => p.slug === slug)!;
+  assert.deepEqual([card.webOutdated, card.webIteration], [true, 1]);
   await server.close();
 });
