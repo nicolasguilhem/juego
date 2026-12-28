@@ -12,6 +12,7 @@ Dernière vérification sur une vraie installation : 16 décembre 2026, `sbx` v0
 - Portée réseau : la politique globale par défaut de `sbx` est « balanced » (près de 200 hôtes autorisés, dont `registry.npmjs.org` et `api.openai.com`) et **non** « deny-all ». Corrections :
   - la sandbox de vérification est créée avec `--deny-network '**'` (refus local, prioritaire sur toute autorisation globale) : plus aucun accès réseau, vérifié (HTTP 403) ;
   - `juego diagnostic` signale désormais une politique globale qui n'est pas `deny-all` : la sandbox de l'agent peut alors joindre d'autres sites que le fournisseur LLM. Pour un confinement strict : `sbx policy reset` puis `sbx policy init deny-all`, avant `juego installer`.
+- Modèle local en HTTP (essai avec sbx 0.57.0) : `host.docker.internal:<port>` est joignable avec la règle `localhost:<port>`. En revanche, le proxy a continué d'envoyer la clé factice, avec `secret.allowPlaintextHTTP=localhost` et après redémarrage du démon. La cause n'est pas connue. juego écrit donc la vraie clé d'un modèle local dans la sandbox de l'agent. À revoir avec une version ultérieure de `sbx` : si le remplacement fonctionne, revenir au secret `set-custom`.
 - Secrets : un secret `set-custom` global n'est injecté que sur les requêtes vers son hôte ; la sandbox de vérification ne peut plus joindre ce fournisseur.
 
 ### Kit Flutter

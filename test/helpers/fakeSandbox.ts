@@ -38,6 +38,8 @@ export class FakeSandboxRunner implements CommandRunner {
   private addedHosts: string[] = [];
   /** Remplace la sortie de `policy ls`, pour simuler un format inattendu. */
   policyOutput?: string;
+  /** Secrets tels que `sbx secret ls` les rend. */
+  secrets: Array<{ scope: string; targets: string[]; env: string; placeholder: string }> = [];
 
   constructor(private readonly scenario: Scenario) {}
 
@@ -57,6 +59,8 @@ export class FakeSandboxRunner implements CommandRunner {
     if (command !== "sbx") throw new Error(`Commande inattendue : ${command}`);
 
     const [sub] = args;
+    if (sub === "secret" && args[1] === "ls") return ok(JSON.stringify({ secrets: [], custom_secrets: this.secrets }));
+    if (sub === "secret") return ok();
     if (sub === "create") {
       const name = args[args.indexOf("--name") + 1]!;
       const source = args.at(-1)!;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeTempDir } from "./helpers/tmp.ts";
-import { buildOpencodeConfig, parseOpencodeLine, sandboxKeyEnv } from "../src/agent/opencode.ts";
+import { agentAllowedHosts, buildOpencodeConfig, parseOpencodeLine, sandboxKeyEnv } from "../src/agent/opencode.ts";
 import { kidMessageForAgentEvent } from "../src/progress/events.ts";
 import { TEST_CONFIG } from "./helpers/fakeLlm.ts";
 
@@ -14,6 +14,20 @@ test("configuration OpenCode verrouillée : pas de web, pas de MCP, clé factice
   assert.equal(config.provider.test.options.apiKey, "{env:JUEGO_LLM_KEY_TEST}");
   assert.deepEqual(Object.keys(config.provider.test.models).sort(), ["grand", "moyen"]);
   assert.equal(sandboxKeyEnv({ id: "mon-fournisseur", baseUrl: "https://x", apiKeyEnv: "K" }), "JUEGO_LLM_KEY_MON_FOURNISSEUR");
+});
+
+test("modèle local : adresse vue de la sandbox, port autorisé, clé transmise ; une clé distante reste factice", () => {
+  const withUrl = (baseUrl: string) => ({ ...TEST_CONFIG, llm: { ...TEST_CONFIG.llm, providers: [{ id: "test", baseUrl, apiKeyEnv: "K" }] } });
+  for (const address of ["127.0.0.1", "localhost", "[::1]"]) {
+    const config = withUrl(`http://${address}:8080/v1`);
+    const options = (buildOpencodeConfig(config, { K: "cle-locale" }) as any).provider.test.options;
+    assert.deepEqual(options, { baseURL: "http://host.docker.internal:8080/v1", apiKey: "cle-locale" });
+    assert.ok(agentAllowedHosts(config).includes("localhost:8080"));
+  }
+  const remote = withUrl("https://127.exemple.com/v1");
+  const options = (buildOpencodeConfig(remote, { K: "cle-distante" }) as any).provider.test.options;
+  assert.deepEqual(options, { baseURL: "https://127.exemple.com/v1", apiKey: "{env:JUEGO_LLM_KEY_TEST}" });
+  assert.ok(agentAllowedHosts(remote).includes("127.exemple.com:443"));
 });
 
 test("lecture tolérante du flux NDJSON d'OpenCode", () => {
