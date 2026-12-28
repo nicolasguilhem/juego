@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { OpencodeAgent, sandboxKeyEnv, providerHost } from "./agent/opencode.ts";
+import { OpencodeAgent, sandboxKeyEnv, providerHost, isLocalProvider } from "./agent/opencode.ts";
 import { type FactoryConfig, providerById } from "./config.ts";
 import { type FactoryEvent, transition } from "./domain/factoryState.ts";
 import { Guardian } from "./guardrails/guardian.ts";
@@ -484,7 +484,7 @@ export class Factory {
     const fabrication = new Fabrication(project, {
       config: this.config,
       sbx: this.sbx,
-      agent: new OpencodeAgent(this.sbx, this.config),
+      agent: new OpencodeAgent(this.sbx, this.config, this.env),
       verifier: new SandboxVerifier(this.sbx, project.sourceGit, this.config.sandbox.verifyTimeoutMs),
       bus: this.bus,
       guardian,
@@ -799,8 +799,9 @@ export class Factory {
       const provider = providerById(this.config, id);
       const key = this.env[provider.apiKeyEnv];
       if (!key) throw new Error(`La variable ${provider.apiKeyEnv} doit contenir la clé du fournisseur ${id}.`);
-      const url = new URL(provider.baseUrl);
-      await this.sbx.setCustomSecret(url.hostname, sandboxKeyEnv(provider), key);
+      // Modèle local : la clé est écrite dans la sandbox à chaque fabrication, sans passer par le proxy.
+      if (isLocalProvider(provider)) await this.sbx.removeSecret(sandboxKeyEnv(provider));
+      else await this.sbx.setCustomSecret(new URL(provider.baseUrl).hostname, sandboxKeyEnv(provider), key);
       await this.sbx.allowNetwork(providerHost(provider));
       done.push(`${id} → ${providerHost(provider)}`);
     }

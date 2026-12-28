@@ -69,6 +69,17 @@ export class Sbx {
     await this.checked(["secret", "set-custom", "--host", host, "--env", envName, "--value-stdin"], { stdin: value });
   }
 
+  /** Retire le secret global enregistré sous cette variable, devenu inutile. */
+  async removeSecret(envName: string): Promise<void> {
+    const result = await this.checked(["secret", "ls", "--json"]);
+    const { custom_secrets: secrets = [] } = JSON.parse(result.stdout) as {
+      custom_secrets?: Array<{ scope: string; env?: string; placeholder: string }>;
+    };
+    for (const secret of secrets) {
+      if (secret.scope === "global" && secret.env === envName) await this.checked(["secret", "rm", "--placeholder", secret.placeholder, "-f"]);
+    }
+  }
+
   /** Autorise une destination réseau (tout le reste reste bloqué par défaut). */
   async allowNetwork(hostAndPort: string): Promise<void> {
     await this.checked(["policy", "allow", "network", hostAndPort]);

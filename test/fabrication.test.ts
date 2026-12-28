@@ -833,3 +833,38 @@ test("relecteur : les anciens tests sont transmis avec la consigne de ne rien pe
   assert.match(messages[0]!.content, /\(E\) Seulement si une section <anciens_tests>/);
   assert.match(messages[1]!.content, /<anciens_tests>\n--- test\/core\/old_test\.dart\nexpect\(a, 50\);/);
 });
+
+test("modèle injoignable : arrêt dès le premier essai, avec la cause dans le rapport", async () => {
+  let call = 0;
+  const { runner, project, fabrication, events } = await setup({
+    agent: () => {
+      call++;
+      return [JSON.stringify({ type: "error", error: { type: "provider.transport", message: "ECONNREFUSED: Unable to connect." } })];
+    },
+    verify: () => verifyOutput({}),
+  });
+  // Le faux sbx rend toujours le code 0 : l'agent en échec est simulé sur sa seule commande.
+  const run = runner.run.bind(runner);
+  runner.run = async (command, args, options) => {
+    const result = await run(command, args, options);
+    return args[0] === "exec" && args.includes("opencode") ? { ...result, exitCode: 1 } : result;
+  };
+  const outcome = await fabrication.runPlan([STEP_CORE]);
+  assert.equal(outcome.ok, false);
+  assert.equal(call, 1);
+  const need = events.find((e) => e.type === "needsAdult");
+  assert.ok(need?.type === "needsAdult" && /injoignable.*\n?.*ECONNREFUSED/s.test(need.report));
+  assert.equal(project.readJournal().filter((e) => e.kind === "attemptRejected").length, 1);
+});
+
+test("confier les clés : rien au proxy pour un modèle local, et l'ancien secret est retiré", async () => {
+  const runner = new FakeSandboxRunner({} as never);
+  runner.secrets = [{ scope: "global", targets: ["127.0.0.1"], env: "JUEGO_LLM_KEY_TEST", placeholder: "sbx-cs-ancien" }];
+  const llm = { ...TEST_CONFIG.llm, providers: [{ id: "test", baseUrl: "http://127.0.0.1:8080/v1", apiKeyEnv: "TEST_KEY" }] };
+  const factory = new Factory({ ...TEST_CONFIG, llm, projectsDir: makeTempDir("juego-projets-") }, runner, { env: { TEST_KEY: "cle" } });
+  await factory.installSandboxAccess();
+  const commands = runner.commands.map((c) => c.join(" "));
+  assert.ok(commands.includes("sbx secret rm --placeholder sbx-cs-ancien -f"));
+  assert.ok(commands.includes("sbx policy allow network localhost:8080"));
+  assert.ok(!commands.some((c) => c.includes("set-custom") || c.includes("settings")));
+});

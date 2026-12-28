@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { agentAllowedHosts } from "../agent/opencode.ts";
+import { agentAllowedHosts, unreachableModelError } from "../agent/opencode.ts";
 import { join, relative, sep } from "node:path";
 import type { AgentEvent, CodingAgent } from "../agent/opencode.ts";
 import { hasExecutableCode } from "../checks/coverage.ts";
@@ -319,6 +319,13 @@ export class Fabrication {
         tokens: run.tokens,
         durationMs: run.durationMs,
       });
+      const unreachable = unreachableModelError(run);
+      if (unreachable)
+        return {
+          ok: false,
+          fatal: true,
+          feedback: `Le modèle ${run.model} est injoignable depuis l'atelier : ${unreachable}\nUn adulte doit vérifier que le serveur du modèle est démarré et que sa clé est bonne, relancer « Confier les clés à l'atelier » (ou « juego installer »), puis reprendre la fabrication.`,
+        };
       if (run.timedOut) return { ok: false, feedback: "L'agent a dépassé le temps maximal. Découpe le travail et va à l'essentiel." };
 
       // 1b. Les artefacts réécrits par `flutter pub get` ne viennent pas d'un choix de l'agent : retour à l'état de base.

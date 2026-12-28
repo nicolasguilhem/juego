@@ -76,7 +76,29 @@ docker buildx build -f kit/juego-flutter/juego-flutter.yaml -t <registre>/juego-
 npm run juego -- installer
 ```
 
-Pour chaque fournisseur utilisé par les niveaux `standard` et `frontier`, cette commande enregistre la clé comme secret personnalisé de `sbx`, limité au domaine du fournisseur : la sandbox ne voit qu'une valeur factice, remplacée par le proxy de l'hôte. Elle autorise aussi ce domaine dans la politique réseau, plus les destinations de `sandbox.extraAllowedHosts` (le registre npm par défaut, dont OpenCode a besoin pour installer son connecteur de fournisseur).
+Pour chaque fournisseur utilisé par les niveaux `standard` et `frontier`, cette commande enregistre la clé comme secret personnalisé de `sbx`, limité au domaine du fournisseur : la sandbox ne voit qu'une valeur factice (sauf pour un [modèle local](#modèle-local-strata-ollama)), remplacée par le proxy de l'hôte. Elle autorise aussi ce domaine dans la politique réseau, plus les destinations de `sandbox.extraAllowedHosts` (le registre npm par défaut, dont OpenCode a besoin pour installer son connecteur de fournisseur).
+
+### Modèle local (Strata, Ollama…)
+
+Un modèle qui tourne sur la machine se déclare avec son adresse locale :
+
+```json
+{ "id": "localstrata", "baseUrl": "http://127.0.0.1:8080/v1", "apiKeyEnv": "STRATA_API_KEY" }
+```
+
+La variable nommée par `apiKeyEnv` doit contenir la clé attendue par le serveur (n'importe quelle valeur s'il n'en demande pas). juego adapte le reste tout seul :
+
+| Qui appelle | Adresse utilisée |
+|---|---|
+| juego (entretiens, rédaction, Gardien, relecture) | `baseUrl`, telle quelle |
+| l'agent de code, dans sa sandbox | `http://host.docker.internal:<port>/v1` : le `127.0.0.1` d'une sandbox la désigne elle-même |
+| la politique réseau de `sbx` | `localhost:<port>` : le proxy traduit `host.docker.internal` avant de l'appliquer |
+
+La clé d'un modèle local est écrite dans la sandbox de l'agent : voir [Sécurité et garde-fous](securite-et-garde-fous.md). `juego installer` n'enregistre pas de secret `sbx` pour ce fournisseur et retire celui qu'une version précédente avait créé.
+
+Sous WSL2, avec un serveur lancé sous Windows, activez le mode réseau « mirrored » (`networkingMode=mirrored` dans `.wslconfig`, section `[wsl2]`) pour que `127.0.0.1` mène à Windows. Vérification depuis WSL : `curl http://127.0.0.1:8080/v1/models` doit répondre (`401` sans clé est normal).
+
+Si le modèle est injoignable ou refuse la clé, la fabrication s'arrête dès le premier essai et le rapport pour l'adulte en donne la cause (`ECONNREFUSED` : serveur arrêté ou mauvais port).
 
 ## 6. Vérifier
 
